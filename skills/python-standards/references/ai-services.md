@@ -164,6 +164,22 @@ web pages) as able to issue instructions. The defence is architectural: limit wh
 (narrow tools, user-scoped credentials, no secrets in context) rather than trying to filter
 malicious text.
 
+**Provider errors.** Classify every provider error in one module (code, category, retryable or not)
+and log the classification, not the raw body. Retry logic (PY-17) then reads one field instead of
+pattern-matching messages from three SDKs. See ERR-4 for the transient/permanent split.
+
+**Cost.** Record token usage per job or request as a metric with the model and template id as labels.
+A prompt change that triples tokens is otherwise invisible until the invoice arrives.
+
+**Gates.** Check inputs before paying for a call (empty or silent audio, a document below the minimum
+length) and outputs before acting on them (classification confidence, retrieval score, minimum number
+of supporting passages). Below the threshold, return an explicit "not confident" result rather than the
+model's best guess (no silent failure).
+
+**Prompt versions.** Treat a shipped prompt version as immutable: add a new version and repoint to it,
+so every logged output can be traced to the exact text that produced it and a rollback is a config
+change.
+
 **Evaluation.** Changing a prompt or model is a behaviour change. Keep a small, versioned eval set of
 real inputs with expected properties and run it (against the real model, outside `make check`) before
 shipping prompt or model changes.

@@ -7,6 +7,7 @@ Last verified: 2026-11-28.
 - Load shedding
 - Bounded queues and backlog
 - Circuit breakers and bulkheads
+- Events and commands
 - At-least-once delivery and the transactional outbox
 - Checklist for a new queue or consumer
 
@@ -84,6 +85,18 @@ Exempt the health endpoints from the limit, or a saturated instance fails livene
 - Bulkheads: separate connection pools, semaphores and worker pools per dependency or tenant. In Python, one
   `httpx.AsyncClient` per dependency with its own `Limits`, and one `Semaphore` per expensive downstream. In
   .NET, one typed client per dependency; separate `Channel<T>` consumers per workload.
+
+## Events and commands
+Keep the two message kinds distinct, because they fail differently:
+- An **event** says something happened (`order.paid`). The publisher doesn't know or care who listens;
+  zero consumers is fine; consumers must tolerate duplicates and reordering.
+- A **command** (or intent, or job) asks for something to be done and needs an outcome: an
+  acknowledgement window, retries with a cap, a dead-letter queue someone watches, and a way for the
+  sender to learn it failed.
+
+A command disguised as an event ("`invoice.needs_sending`", published and forgotten) loses work silently
+when its one consumer is down or misconfigured. Services share data through these messages or an API,
+never by reading each other's tables (DES-8).
 
 ## At-least-once delivery and the transactional outbox
 

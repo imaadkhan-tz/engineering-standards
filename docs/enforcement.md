@@ -31,6 +31,23 @@ Why these defaults: the hooks that only give feedback are on. The ones that inte
 cover the two things that should never happen silently: weakening a test, and an irreversible command.
 The stop gate runs your whole check, which can take minutes, so you opt in once you know its cost.
 
+## Recommended Claude Code permissions
+
+The hooks catch destructive commands, but permissions decide what runs without a prompt at all. A sensible
+starting point for `.claude/settings.json` in a service repository:
+
+- **Deny:** `rm -rf`, `sudo`, `chmod 777`, piping downloads into a shell, force-push or hard reset of the
+  default branch, reading real `.env` files and any folder holding customer data. Agents read `.env.example`
+  and ask for values.
+- **Ask:** every `git push`, merge, rebase, reset, clean, tag, branch delete and remote change; `gh` commands
+  that write (PR create, merge, comment, review; issue edits; `gh api` with POST, PUT, PATCH or DELETE);
+  `docker compose up` / `down`, `docker rm`; package installs and publishes (`pip install`, `uv add`,
+  `dotnet nuget push`).
+- **Allow:** read-only commands, builds, tests and the repository's `check` command.
+
+Commit every hook script that a settings file references. A settings file that points at an uncommitted
+script fails for everyone who clones the repository, and a failing hook is easy to stop noticing.
+
 ## What is guidance only
 
 Everything in the skills that no tool can check. That includes scope discipline, design depth,

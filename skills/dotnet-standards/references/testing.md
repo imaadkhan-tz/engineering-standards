@@ -55,7 +55,9 @@ integration tests in ASP.NET Core, https://learn.microsoft.com/aspnet/core/test/
 | Concern | Default | Note |
 |---|---|---|
 | Runner | xUnit v3, package `xunit.v3.mtp-v2` | 4.0 (Aug 2026) dropped official support for MTP v1. Test projects are executables (`OutputType Exe`). In `global.json`, `"test": { "runner": "Microsoft.Testing.Platform" }` makes `dotnet test` use MTP natively. Keep `xunit.runner.visualstudio` and `Microsoft.NET.Test.Sdk` only while some environment still needs VSTest. |
-| Assertions | Shouldly or xUnit `Assert` | AwesomeAssertions for an existing FluentAssertions suite (NET-20). |
+| Assertions | Shouldly or xUnit `Assert` | For an existing FluentAssertions suite, either migrate to AwesomeAssertions (the Apache-2.0 fork, close to drop-in) or pin FluentAssertions 7.x, the last Apache-2.0 line; don't start new suites on 8.x without a licence (NET-20). |
+| Test doubles | Real objects and fakes first; NSubstitute when a double must verify an outgoing call | Substitute interfaces of unmanaged dependencies only, never concrete classes or your own `DbContext` (TST-2). Keep Moq in a suite that already uses it rather than mixing libraries (TST-12). |
+| Naming | The repo's convention; `Method_StateUnderTest_ExpectedBehavior` is common | One convention per test project. |
 | HTTP | `WebApplicationFactory<Program>` | Override configuration with `UseSetting`, replace services in `ConfigureServices`/`ConfigureTestServices`. |
 | Database | Testcontainers (`Testcontainers.PostgreSql`, `.MsSql`) | One container per test class or collection, migrations applied once, data isolated per test (NET-16). |
 | Clock | `FakeTimeProvider` | Register as the `TimeProvider` singleton in the factory. |

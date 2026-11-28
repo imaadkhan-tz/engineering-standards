@@ -171,6 +171,10 @@ check`; the CI workflow's test job; the repo's CLAUDE.md. Typical shapes:
 uv run ruff format --check . && uv run ruff check . && uv run pyright && uv run pytest
 dotnet format --verify-no-changes && dotnet build -warnaserror && dotnet test
 ```
+A green CI run is evidence only if the jobs ran. Workflows that skip on branch-name rules, path filters
+or "no changes detected" report success with nothing built or tested; check the run's job list, not the
+badge. A branch named outside the pattern a shared workflow expects is the common way this happens.
+
 **Enforced by:** `stop_gate` hook (opt-in); CI.
 
 **Doesn't apply when:** the full suite takes far longer than the task warrants (a 40-minute suite for a

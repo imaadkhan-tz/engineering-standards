@@ -26,7 +26,9 @@ a renamed Pydantic field, a narrowed enum, a status code changed by a new except
 spec that CI lints and diffs turns those into a failed check on the PR that caused them.
 
 Code-first is fine if the generated spec is committed and diffed. What matters is that a human reviews
-the contract change, not which file was edited first.
+the contract change, not which file was edited first. The same holds for any machine-read declaration of
+what a service offers or needs (an AsyncAPI file, an app manifest listing permissions, events and
+handlers, a capability registry): it changes in the same commit as the code that needs it.
 
 **Bad / good:**
 ```yaml

@@ -112,7 +112,9 @@ Put per-repository settings in `.claude/engineering-standards.json`:
 }
 ```
 
-Company-specific conventions belong in a separate overlay plugin, so this repo stays general. See
+Where a team's choices differ from the defaults (a different assertion library, mypy instead of pyright, a
+mediator), the references name the alternative and its tradeoffs; record the choice in the repo's CLAUDE.md.
+Conventions that span many repositories can live in a small overlay plugin that sits on top of this one. See
 [docs/overlays.md](docs/overlays.md).
 
 ## How it is kept honest

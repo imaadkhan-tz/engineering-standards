@@ -104,7 +104,10 @@ community fork of the last openly licensed FluentAssertions) when migrating an e
 **Enforced by:** review; DEP-1 (every new dependency has a stated reason and a licence check).
 
 **Doesn't apply when:** the codebase already standardized on one and holds a licence or qualifies for
-the community tier. Follow the codebase (DES-14); don't mix a mediator with hand-rolled handlers.
+the community tier. Follow the codebase (DES-14); don't mix a mediator with hand-rolled handlers. The
+tradeoff when choosing: a mediator gives pipeline behaviours (validation, logging) in one place at the cost
+of indirection that hides the call graph from the compiler and from "go to definition"; explicit handler
+interfaces keep the graph visible and need the cross-cutting code written as decorators or middleware.
 
 **Source:** Jimmy Bogard, "AutoMapper and MediatR Commercial Editions Launch Today" (2 Jul 2025),
 https://www.jimmybogard.com/automapper-and-mediatr-commercial-editions-launch-today/ ; InfoQ on
