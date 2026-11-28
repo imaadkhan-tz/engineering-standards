@@ -1,0 +1,37 @@
+# .NET CI: locked restore, warnings as errors (from Directory.Build.props), tests with a real database
+# via Testcontainers. Actions pinned to full commit SHAs, verified 2026-11-28.
+name: ci-dotnet
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore from lock files
+        run: dotnet restore --locked-mode
+      - name: Format check
+        run: dotnet format --verify-no-changes --no-restore
+      - name: Build
+        run: dotnet build --no-restore --configuration Release
+      - name: Test
+        run: dotnet test --no-build --configuration Release
+      - name: Vulnerable packages (report; NuGetAudit with warnings-as-errors already fails restore)
+        run: dotnet list package --vulnerable --include-transitive

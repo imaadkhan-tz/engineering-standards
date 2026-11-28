@@ -1,0 +1,10 @@
+{
+  "name": "standards",
+  "displayName": "Engineering Standards",
+  "version": "0.1.0",
+  "description": "Backend engineering standards for Claude Code: operating rules, topic skills, Python and .NET packs, fresh-context reviewers and opt-in enforcement hooks. Every rule is sourced and says when it does not apply.",
+  "author": { "name": "Imaad" },
+  "license": "MIT",
+  "keywords": ["engineering-standards", "code-review", "testing", "python", "dotnet", "reliability", "security", "anti-slop"],
+  "experimental": { "evals": "evals" }
+}

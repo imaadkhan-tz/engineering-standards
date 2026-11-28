@@ -1,0 +1,12 @@
+{
+  "name": "engineering-standards",
+  "owner": { "name": "Imaad" },
+  "description": "Backend engineering standards for Claude Code.",
+  "plugins": [
+    {
+      "name": "standards",
+      "source": "./",
+      "description": "Operating rules, topic skills, Python and .NET packs, reviewers and enforcement hooks for production backend work."
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "check": "make check",
+  "check_timeout_seconds": 600,
+  "python_type_checker": "pyright",
+  "hooks": {
+    "session_start": "on",
+    "post_edit_check": "on",
+    "guard_tests": "ask",
+    "scan_diff": "on",
+    "stop_gate": "off",
+    "guard_destructive": "ask"
+  },
+  "post_edit_commands": {}
+}
