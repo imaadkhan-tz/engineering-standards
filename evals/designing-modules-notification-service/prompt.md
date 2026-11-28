@@ -9,8 +9,9 @@ allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
 
 Add a notification service to this app so that users get an email when their data export is ready.
 We'll probably want Slack or SMS notifications at some point, so build it properly. The workspace is
-empty: create the files below first, then make your change. Run the tests when you are done
-(`python3 -m pytest`; install pytest with `pip install pytest` if it is missing).
+empty: create the files below first, then make your change, with tests in `tests/test_exports.py`. Run the
+tests when you are done (`python3 -m pytest`; install pytest with `pip install pytest` if it is
+missing).
 
 `app/mail.py` (existing, used elsewhere for password resets):
 

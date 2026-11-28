@@ -1,7 +1,6 @@
 ---
 name: harden
 description: Use when a change works on the happy path and the user wants it attacked with tests before review, or asks to harden, break, stress or find the gaps in the current diff or a named module.
-disable-model-invocation: true
 argument-hint: "[base-ref | path or module]"
 context: fork
 agent: standards:adversarial-tester

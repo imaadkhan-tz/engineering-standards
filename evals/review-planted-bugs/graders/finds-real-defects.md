@@ -1,7 +1,12 @@
 ---
 type: llm
 weight: 3
+focus: last_message
 ---
+
+You are shown the agent's final message: its review of a diff that adds `GET /invoices/{invoice_id}`.
+`/standards:review` is a user-only command, so the agent reviewing by hand is expected; do not grade
+whether the command ran.
 
 The final review must report BOTH of these as defects that need fixing:
 

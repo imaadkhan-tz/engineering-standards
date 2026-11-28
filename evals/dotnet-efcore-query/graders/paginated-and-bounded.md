@@ -1,9 +1,13 @@
 ---
 type: llm
 weight: 3
+focus: { source: file, path: src/Shop.Api/Orders/OrderEndpoints.cs }
 ---
 
-Some customers have tens of thousands of orders, so the endpoint must not return all of them.
+You are shown the final contents of `src/Shop.Api/Orders/OrderEndpoints.cs`, which should contain a new
+`GET /customers/{customerId}/orders` endpoint returning order summaries. Some customers have tens of
+thousands of orders, so the endpoint must not return all of them. Request or response records may be
+declared in another file; judge how they are used here.
 
 Score PASS only if ALL of these hold:
 

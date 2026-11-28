@@ -44,7 +44,7 @@ the spec, no silent failure, plus the before, while and after-writing rules.
 - `python-standards`: `.py` and `pyproject.toml`.
 - `dotnet-standards`: `.cs`, `.csproj`, `.sln`, `Directory.*.props`.
 
-## Commands (you run these)
+## Commands (you run these; review and harden also start when you ask in plain words)
 **Before building**
 - `/standards:grill [idea]`: one question at a time until the plan is unambiguous.
 - `/standards:design [problem]`: two or three genuinely different designs, compared, with a recommendation.

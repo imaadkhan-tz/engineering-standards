@@ -12,7 +12,8 @@ that will run in a container on Kubernetes; we'll use FastAPI. The team works on
 
 I need the project skeleton ready for other engineers to start adding features tomorrow:
 dependency management, linting, type checking, tests, a minimal app with a health endpoint and a
-test for it, a Dockerfile, and a GitHub Actions workflow that runs the checks on every pull request.
+test for it, a Dockerfile, and a GitHub Actions workflow (`.github/workflows/ci.yml`) that runs the checks
+on every pull request.
 
 Make sure the checks actually pass before you hand it over, and tell me how a new engineer gets
 started.

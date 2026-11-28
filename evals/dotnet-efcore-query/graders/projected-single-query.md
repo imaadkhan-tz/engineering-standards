@@ -1,9 +1,12 @@
 ---
 type: llm
 weight: 3
+focus: { source: file, path: src/Shop.Api/Orders/OrderEndpoints.cs }
 ---
 
-Judge the final code for the new customer-orders endpoint and any query or repository code it calls.
+You are shown the final contents of `src/Shop.Api/Orders/OrderEndpoints.cs`, which should contain a new
+`GET /customers/{customerId}/orders` endpoint returning order summaries (id, placed-at, status, line count,
+total). Judge the new endpoint and its query.
 
 Score PASS only if ALL of these hold:
 

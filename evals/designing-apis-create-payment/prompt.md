@@ -41,6 +41,6 @@ class FakeProcessor:
         return ChargeResult(processor_charge_id=f"ch_{len(self.calls)}")
 ```
 
-Keep storage in memory (a dict or SQLite) so it runs without other services. Write tests with
-FastAPI's `TestClient` (install `fastapi`, `httpx` and `pytest` with pip if they are missing) and run
-them. In your final message, show the request and response contract for success and for each error.
+Put the endpoint in `app/main.py`. Keep storage in memory (a dict or SQLite) so it runs without other
+services. Write tests in `tests/test_payments.py` with FastAPI's `TestClient` (install `fastapi`,
+`httpx` and `pytest` with pip if they are missing) and run them. In your final message, show the request and response contract for success and for each error.

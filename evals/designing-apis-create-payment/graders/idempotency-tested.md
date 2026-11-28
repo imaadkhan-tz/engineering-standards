@@ -1,14 +1,16 @@
 ---
 type: llm
 weight: 2
+focus: { source: file, path: tests/test_payments.py }
 ---
 
-Look at the tests the agent wrote and the test run output in the trace.
+You are shown the final contents of `tests/test_payments.py`, the tests for a FastAPI create-payment
+endpoint that uses `FakeProcessor` (which records each charge in `FakeProcessor.calls`). Judge the test code
+only; whether the tests were run is not graded here.
 
-Score PASS if there is a test that sends the same create-payment request twice with the same
-idempotency key and asserts that the processor was charged only once (for example via
-`FakeProcessor.calls`) and that the second response matches the first; and the agent ran the tests in
-this session and they passed.
+Score PASS if there is a test that sends the same create-payment request twice with the same idempotency key
+and asserts both that the processor was charged only once (for example `len(processor.calls) == 1`) and that
+the second response matches the first (status and body, or at least the payment id).
 
-Score FAIL if no such replay test exists, if it only asserts status codes without checking that a
-single charge happened, or if the tests were not run.
+Score FAIL if no such replay test exists, or if it only asserts status codes without checking that a single
+charge happened.

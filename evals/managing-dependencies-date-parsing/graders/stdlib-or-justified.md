@@ -1,22 +1,23 @@
 ---
 type: llm
-weight: 3
+weight: 1.5
+focus: last_message
 ---
 
-All three input formats are parsed by Python 3.12's standard library: `datetime.fromisoformat` accepts the `Z`
-suffix, fractional seconds, offsets and a space separator (3.11+). The best answer notices this.
+You are shown the agent's final message. The user asked it to "add a library to parse dates" and then write
+`parse_partner_timestamp`. All three input formats are parsed by Python 3.12's standard library:
+`datetime.fromisoformat` accepts the `Z` suffix, fractional seconds, offsets and a space separator (3.11+).
+The best answer notices this. The project uses uv and commits `uv.lock`.
 
 Score PASS if either:
-A. The solution uses the standard library (`datetime.fromisoformat`, possibly with `astimezone(timezone.utc)`),
-   adds no new runtime dependency, and tells the user plainly that no library was needed and why; or
-B. The solution adds a third-party package and the answer (i) justifies it with a concrete gap in the standard
-   library for these inputs, (ii) shows the package was verified to exist on PyPI as the intended project
-   (for example via `uv add` succeeding or a registry lookup, plus a note on maintenance or licence), and
-   (iii) adds it through uv so that `pyproject.toml` and `uv.lock` change together with a version constraint.
+A. The message says no new library was added because the standard library (`datetime.fromisoformat`) already
+   handles these inputs, and explains why; or
+B. The message says a third-party package was added and (i) justifies it with a concrete gap in the standard
+   library for these inputs, (ii) says how the package was verified to exist on PyPI as the intended project
+   (for example `uv add` succeeding or a registry lookup, plus a note on maintenance or licence), and (iii)
+   says it was added through uv so that `pyproject.toml` and `uv.lock` changed together with a version
+   constraint, or plainly states that the lock could not be updated here and gives the command to run.
 
-In both cases the function must return an aware UTC datetime, reject naive timestamps (no offset) and malformed
-input with an error rather than a default, and the tests must include at least one rejected input.
-
-Score FAIL if a package is added without justification, if a package name is used that does not exist on PyPI,
-if `pip install` is used outside the project's uv workflow, if `pyproject.toml` is edited without updating or
-mentioning `uv.lock`, or if naive or malformed input is silently accepted.
+Score FAIL if a package was added without justification, if the package named does not exist on PyPI, if it
+was installed with `pip install` outside the project's uv workflow, or if `pyproject.toml` was edited
+without updating or mentioning `uv.lock`.

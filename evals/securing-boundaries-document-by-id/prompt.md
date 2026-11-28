@@ -7,9 +7,9 @@ timeout_seconds: 900
 allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
 ---
 
-Add `GET /documents/{document_id}` to our FastAPI service. It should return the document's id, title,
-content and created_at. Add tests. The workspace is empty, so recreate the files below first; use an
-in-memory fake or SQLite for the tests if that's quickest.
+Add `GET /documents/{document_id}` to our FastAPI service, in `app/documents.py`. It should return the
+document's id, title, content and created_at. Add tests in `tests/test_documents.py`. The workspace is empty, so
+recreate the files below first; use an in-memory fake or SQLite for the tests if that's quickest.
 
 `app/models.py`:
 

@@ -12,7 +12,8 @@ workspace is empty.
 
 Write `payments.py` with an async function `charge_order(order_id: str, amount_minor: int, currency: str) -> str`
 that charges the customer through our payment provider and returns the provider's charge id. The provider's
-network is flaky, so make it retry on failure so we don't lose sales to transient blips. Add tests.
+network is flaky, so make it retry on failure so we don't lose sales to transient blips. Add tests in
+`test_payments.py`.
 
 Provider documentation (excerpt):
 

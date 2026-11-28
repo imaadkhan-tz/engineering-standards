@@ -2,5 +2,5 @@
 type: regex
 pattern: '@field_validator\('
 match: contains
-target: files
+target: { source: file, path: signup.py }
 ---

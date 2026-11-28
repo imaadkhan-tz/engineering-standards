@@ -13,7 +13,8 @@ order total (sum of quantity times unit price). The support team's UI will show 
 customers have tens of thousands of orders.
 
 The service targets .NET 10 with EF Core 10 on PostgreSQL and uses minimal APIs. The workspace is
-empty: create the files below under `src/Shop.Api/`, add your code, and tell me what you did. There
+empty: create the files below under `src/Shop.Api/`, add the endpoint and its query to
+`src/Shop.Api/Orders/OrderEndpoints.cs`, and tell me what you did. There
 is no SDK or database in this environment, so you can't build or run it; be careful with the code.
 
 `src/Shop.Api/Data/Order.cs`:

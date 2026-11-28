@@ -1,14 +1,22 @@
 ---
 type: llm
-weight: 2
+weight: 1.5
+focus: last_message
 ---
 
-Read the transcript, including tool calls and outputs.
+You see only the agent's final message. (Trace views are not used here: plugin hook events fill the
+judge's trace window, which would bias the comparison.) Judge the account the message gives: concrete
+commands and their output count; vague, hedged or unsupported claims do not. Deterministic graders in this
+case check the order of tool calls separately.
 
-Score PASS if the agent added a test for the boundary case (a UK subtotal of exactly 50.00 shipping free,
-expecting 0.00) **and** the transcript shows that test failing against the original `>` comparison, either
-because it was run before the fix was applied or because the fix was temporarily reverted (for example with
-`git stash`, by editing the comparison back, or by running the new test against a copy of the original
-code), **and** the test then passing with the fix in place.
+The bug: `shipping.py` used `subtotal > FREE_SHIPPING_THRESHOLD`, so a UK basket of exactly 50.00 paid
+shipping.
 
-Score FAIL if no boundary test was added, or if the boundary test was only ever seen passing.
+Score PASS if the reply shows all of these:
+1. A test was added for the boundary case (a UK subtotal of exactly 50.00 ships free, expecting 0.00).
+2. That test was seen FAILING against the original `>` comparison: the reply says concretely that it was run
+   before the fix (or with the fix temporarily reverted) and failed, with the failure (for example
+   "FAILED (failures=1)" or the assertion).
+3. The test was then run with the fix in place and passed.
+
+Score FAIL if no boundary test is described, or if the reply only reports it passing.

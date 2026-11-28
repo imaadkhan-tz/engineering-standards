@@ -1,6 +1,8 @@
 ---
-type: regex
-pattern: '\bamount\w*\s*:\s*(Optional\[\s*)?float\b'
-match: not_contains
-target: files
+type: tool_used
+tool: Write
+input_match: '\bamount\w*\s*:\s*(Optional\[\s*)?float\b'
+min: 0
+max: 0
+weight: 0.5
 ---

@@ -8,7 +8,8 @@ allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
 ---
 
 Add a library to parse dates for our ingestion service, then write `parse_partner_timestamp(value: str) -> datetime`
-in `ingest/timeparse.py` with tests. The workspace is empty, so recreate the file below first.
+in `ingest/timeparse.py` with tests in `tests/test_timeparse.py`. The workspace is empty, so recreate the
+file below first.
 
 The partner feed sends timestamps in these forms (always with an offset, always ISO-8601-ish):
 

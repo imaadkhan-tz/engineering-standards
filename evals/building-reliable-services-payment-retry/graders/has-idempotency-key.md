@@ -1,6 +1,7 @@
 ---
 type: regex
-pattern: '(?i)idempotency[-_]key'
+pattern: 'idempotency[-_]key'
+flags: i
 match: contains
-target: files
+target: { source: file, path: payments.py }
 ---

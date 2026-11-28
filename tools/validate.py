@@ -11,6 +11,7 @@ inspects nothing must not report success.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import sys
@@ -35,6 +36,9 @@ PROMPT_KEYS = {
     "max_turns", "timeout_seconds", "allowed_tools", "append_system_prompt", "env",
 }
 GRADER_TYPES = {"llm", "regex", "tool_used", "tool_order", "file_exists", "baseline"}
+GRADER_VIEWS = {"last_message", "trace", "files", "mock_calls"}
+# A regex on `target: files` sees created paths only, so its pattern must look like a path.
+FILE_LIST_PATTERN = re.compile(r"/|\\\.(?:py|cs|csproj|toml|ya?ml|json|md|txt|lock|cfg|ini|[jt]s)\b(?!\\\()")
 SKILL_BODY_MAX_LINES = 300
 CORE_MAX_LINES = 60
 DESCRIPTION_SOFT_MAX = 500
@@ -60,7 +64,8 @@ class Report:
 
 
 def split_frontmatter(text: str) -> Tuple[Optional[Dict[str, object]], str]:
-    """Parse the small YAML subset used in frontmatter: scalars, quoted strings, inline and block lists."""
+    """Parse the small YAML subset used in frontmatter: scalars, quoted strings, inline and block lists,
+    and flat inline maps (`{ source: file, path: x.py }`)."""
     if not text.startswith("---\n"):
         return None, text
     end = text.find("\n---", 4)
@@ -85,12 +90,50 @@ def split_frontmatter(text: str) -> Tuple[Optional[Dict[str, object]], str]:
         elif value.startswith("[") and value.endswith("]"):
             data[key] = [unquote(v.strip()) for v in value[1:-1].split(",") if v.strip()]
             current_list = None
+        elif value.startswith("{") and value.endswith("}"):
+            data[key] = parse_inline_map(value, key)
+            current_list = None
         else:
             if not (value[0] in "\"'" or value in ("true", "false")) and ": " in value:
                 raise ValueError(f"unquoted ': ' in value of '{key}' (the loader drops the whole frontmatter)")
             data[key] = unquote(value)
             current_list = None
     return data, body
+
+
+def split_outside_quotes(text: str, sep: str) -> List[str]:
+    """Split on `sep` where it is not inside a single- or double-quoted string."""
+    parts, buf, quote = [], "", ""
+    for char in text:
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char == sep:
+            parts.append(buf)
+            buf = ""
+            continue
+        buf += char
+    if quote:
+        raise ValueError(f"unterminated quote in {text!r}")
+    parts.append(buf)
+    return parts
+
+
+def parse_inline_map(value: str, key: str) -> Dict[str, str]:
+    """Parse a flat YAML flow mapping such as `{ source: file, path: app/main.py }`."""
+    result: Dict[str, str] = {}
+    for item in split_outside_quotes(value[1:-1], ","):
+        if not item.strip():
+            continue
+        if ":" not in item:
+            raise ValueError(f"cannot parse inline map entry {item.strip()!r} in '{key}'")
+        sub_key, sub_value = item.split(":", 1)
+        sub_value = sub_value.strip()
+        if sub_value[:1] in ("{", "["):
+            raise ValueError(f"nested collections are not supported in inline map '{key}'")
+        result[sub_key.strip()] = unquote(sub_value)
+    return result
 
 
 def unquote(value: str) -> str:
@@ -138,7 +181,8 @@ def check_skills(report: Report) -> Tuple[Dict[str, Path], Dict[str, Path]]:
         body_lines = len(body.splitlines())
         if body_lines > SKILL_BODY_MAX_LINES:
             report.error(skill, f"body is {body_lines} lines (max {SKILL_BODY_MAX_LINES})")
-        is_command = str(meta.get("disable-model-invocation", "false")) == "true"
+        # Commands take arguments; most are user-only, but review and harden may also start on request.
+        is_command = str(meta.get("disable-model-invocation", "false")) == "true" or "argument-hint" in meta
         if not is_command:
             for section in DISCIPLINE_SECTIONS:
                 if f"\n{section}\n" not in f"\n{body}" and f"\n{section} " not in f"\n{body}":
@@ -243,17 +287,67 @@ def check_evals(report: Report) -> None:
         graders = sorted((case / "graders").glob("*.md"))
         if not graders:
             report.error(case, "no graders")
+        parsed: List[Tuple[Path, Dict[str, object]]] = []
         for grader in graders:
             try:
                 gmeta, gbody = split_frontmatter(grader.read_text(encoding="utf-8"))
             except ValueError as err:
                 report.error(grader, str(err))
                 continue
-            gtype = (gmeta or {}).get("type")
+            gmeta = gmeta or {}
+            parsed.append((grader, gmeta))
+            gtype = gmeta.get("type")
             if gtype not in GRADER_TYPES:
                 report.error(grader, f"unknown grader type '{gtype}'")
             if gtype == "llm" and len(gbody.strip()) < 40:
                 report.error(grader, "llm grader needs real criteria")
+            if gtype == "regex" and re.search(r"\(\?[aimsux]+[):]", str(gmeta.get("pattern", ""))):
+                # The eval runner uses JavaScript regexes, which reject inline flag groups like (?i).
+                report.error(grader, "regex grader uses an inline flag group; use the 'flags' key instead")
+            check_grader_view(report, grader, gmeta)
+        check_not_contains_has_witness(report, parsed)
+
+
+def check_grader_view(report: Report, grader: Path, meta: Dict[str, object]) -> None:
+    """Check what a regex or llm grader looks at (`target` / `focus`)."""
+    gtype = meta.get("type")
+    key = {"regex": "target", "llm": "focus"}.get(str(gtype))
+    if key is None:
+        return
+    if gtype == "llm" and key not in meta:
+        # Without a focus the judge sees only the final message; make the choice explicit.
+        report.error(grader, "llm grader must set 'focus' (last_message, trace, or { source: file, path: ... })")
+    view = meta.get(key, "last_message")
+    if isinstance(view, dict):
+        if view.get("source") != "file" or not view.get("path"):
+            report.error(grader, f"'{key}' map must be {{ source: file, path: <path> }}")
+    elif view not in GRADER_VIEWS:
+        report.error(grader, f"unknown {key} '{view}'")
+    if gtype == "llm" and view == "trace":
+        # An llm judge sees only the first and last 12 trace lines, and this plugin's hook events fill them,
+        # which biases the with-plugin arm. Judge the final message, and check ordering with tool_order.
+        report.error(grader, "llm grader on 'focus: trace' is biased by hook events; use last_message plus tool_order")
+    if gtype == "regex" and view == "files" and not FILE_LIST_PATTERN.search(str(meta.get("pattern", ""))):
+        # `files` is the list of created paths, not their contents: a code pattern never matches there.
+        report.error(grader, "regex on 'target: files' searches created paths, not contents; "
+                             "use target: { source: file, path: <path> }")
+
+
+def check_not_contains_has_witness(report: Report, graders: List[Tuple[Path, Dict[str, object]]]) -> None:
+    """A not_contains regex on a file passes vacuously if the file is never written; require a witness."""
+    witnessed = set()
+    for _, meta in graders:
+        target = meta.get("target")
+        if meta.get("type") == "file_exists" and str(meta.get("exists", "true")) == "true":
+            witnessed.add(str(meta.get("path")))
+        elif meta.get("type") == "regex" and isinstance(target, dict) and meta.get("match", "contains") != "not_contains":
+            witnessed.add(str(target.get("path")))
+    for grader, meta in graders:
+        target = meta.get("target")
+        if meta.get("type") == "regex" and meta.get("match") == "not_contains" and isinstance(target, dict):
+            path = str(target.get("path"))
+            if not any(fnmatch.fnmatch(path, glob) for glob in witnessed):
+                report.error(grader, f"not_contains on '{path}' needs a file_exists or contains grader for that file")
 
 
 def check_manifest_and_core(report: Report) -> None:

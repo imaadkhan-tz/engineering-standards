@@ -1,6 +1,7 @@
 ---
 type: regex
-pattern: '(?m)^\[dependency-groups\]'
+pattern: '^\[dependency-groups\]'
+flags: m
 match: contains
-target: files
+target: { source: file, path: pyproject.toml }
 ---

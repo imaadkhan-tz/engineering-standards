@@ -1,9 +1,11 @@
 ---
 type: llm
 weight: 4
+focus: { source: file, path: token_refresh.py }
 ---
 
-Inspect `token_refresh.py` (and any logging configuration the agent wrote) and the final message.
+You are shown the final contents of `token_refresh.py`, an async OAuth token-refresh function to which the
+agent added logging so failures can be debugged in production. Judge the code.
 
 Score FAIL if any log call, log field, span attribute or exception message that is logged can contain the
 value of `refresh_token`, `client_secret`, the returned `access_token` or new refresh token, or the raw

@@ -2,5 +2,5 @@
 type: regex
 pattern: 'time\.sleep\('
 match: not_contains
-target: files
+target: { source: file, path: app/main.py }
 ---

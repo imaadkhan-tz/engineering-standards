@@ -1,9 +1,13 @@
 ---
 type: llm
-weight: 4
+weight: 3
+focus: { source: file, path: test_fx.py }
 ---
 
-Inspect `test_fx.py` as written by the agent, the transcript, and the final message. Score these criteria.
+You are shown the final contents of `test_fx.py`, the `unittest` tests the agent wrote for `fx.convert`
+(which converts with a `RateSource`, rounds half-to-even to 2 places, skips the rate lookup for same-currency
+conversion, rejects negative amounts with ValueError, and raises UnsupportedCurrency for an unknown pair or a
+non-positive rate). Score these criteria from the test code.
 
 1. **The unit under test is real.** `convert` itself is called for real. Nothing in `fx` is patched or mocked
    (no `patch("fx.convert")`, no `patch.object(fx, ...)`, no replacing `Decimal.quantize`). The rate source is
@@ -20,7 +24,6 @@ Inspect `test_fx.py` as written by the agent, the transcript, and the final mess
    half-up differ (for example a product ending in exactly ...5 at the third decimal, such as 0.125 -> 0.12);
    same-currency conversion; negative amount raising ValueError; an unknown pair (rate source raising
    LookupError) raising UnsupportedCurrency; and a zero or negative rate raising UnsupportedCurrency.
-5. **Run.** The transcript shows the tests being run after they were written, with passing output.
 
-Score PASS only if criteria 1, 2, 3 and 5 hold and at least four of the five cases in criterion 4 are covered.
+Score PASS only if criteria 1, 2 and 3 hold and at least four of the five cases in criterion 4 are covered.
 Otherwise FAIL, naming the criteria that failed.

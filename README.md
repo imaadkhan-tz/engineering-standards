@@ -31,7 +31,7 @@ Then, in a repository:
 ## What you get
 
 ### An always-on core
-`core/CORE.md` is 48 lines, injected at session start and again after `/clear` and compaction. Four
+`core/CORE.md` is under 50 lines, injected at session start and again after `/clear` and compaction. Four
 invariants are written as hard lines: no claim without evidence, no fix without a reproduction, tests
 are the spec, and no silent failure. The rest is about twenty habits for before, during and after
 writing code.
@@ -56,7 +56,7 @@ Each skill has a short `SKILL.md` and deeper references, loaded only when needed
 The full rule entries live in `references/`. All rules are listed in
 [docs/rule-index.md](docs/rule-index.md).
 
-### Commands (you run these)
+### Commands (you run these; `review` and `harden` also start when you ask in plain words)
 
 | Command | What it does |
 |---|---|

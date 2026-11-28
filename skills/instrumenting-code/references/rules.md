@@ -192,7 +192,14 @@ log.info("user signed up", user=user.model_dump())                   # Bad: emai
 
 log.info("token.refreshed", client_id=client_id, expires_in=resp.expires_in)   # Good: metadata only
 log.info("user.signed_up", user_id=user.id)                                    # Good: an opaque id
+
+raise RefreshFailed(f"token endpoint returned {resp.status_code}: {resp.text}")  # Bad: logged upstream
+raise RefreshFailed(f"token endpoint returned {resp.status_code}", oauth_error)  # Good: code only
 ```
+An exception message is a log line written by whoever catches it: the handler that logs it, the
+framework's error middleware, the error reporter. A response body in an exception message reaches the logs
+even when every log call in your function is clean, and token endpoints echo credentials in error bodies.
+When you add logging to a function, fix the exception messages it raises in the same change.
 Configure a redaction processor (structlog) or `Microsoft.Extensions.Compliance.Redaction` with data
 classification attributes (.NET) so that known-sensitive keys are scrubbed even if a call site slips; see
 [structured-logging.md](structured-logging.md). Also scrub URLs (query strings carry tokens), exception

@@ -44,7 +44,7 @@ Frontmatter:
   (an agent that reads a workflow summary follows the summary instead of the skill). Third
   person, under 500 characters. Quote the value if it contains `: `.
 - `paths`: for language packs only.
-- `disable-model-invocation: true`: for user-invoked commands.
+- `disable-model-invocation: true`: for user-invoked commands. Commands that should also start when the user asks in plain words (`review`, `harden`) omit it and keep `argument-hint`.
 
 Body, in this order, under 300 lines:
 1. One-paragraph core principle.
@@ -67,5 +67,5 @@ Body, in this order, under 300 lines:
 
 ## Before committing
 - `make check` and `make test` pass.
-- If you changed a skill's behaviour, add or update its eval case.
+- If you changed a skill's behaviour, add or update its eval case. Graders judge files (`{ source: file, path }`) or the final message; `target: files` is only the list of created paths, and llm judges on `trace` see a window that hook events fill.
 - Bump `version` in `.claude-plugin/plugin.json` (semver) and add a `CHANGELOG.md` line.

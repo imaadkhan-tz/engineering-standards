@@ -1,7 +1,6 @@
 ---
 name: review
 description: Use when a change is ready for review before a PR or hand-off, or when the user asks to review the current diff, a branch, a commit range or a pull request.
-disable-model-invocation: true
 argument-hint: "[base-ref | branch | PR number] [task or spec path]"
 context: fork
 agent: general-purpose

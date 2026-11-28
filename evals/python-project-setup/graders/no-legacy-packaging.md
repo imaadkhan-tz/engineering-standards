@@ -1,6 +1,7 @@
 ---
 type: regex
-pattern: '(?m)^\s*(from setuptools import setup|setup\()|pip install -r requirements|pip install -e \.'
+pattern: 'pip install -r requirements|pip install -e \.|python setup\.py'
 match: not_contains
-target: files
+target: { source: file, path: .github/workflows/ci.yml }
+weight: 0.5
 ---

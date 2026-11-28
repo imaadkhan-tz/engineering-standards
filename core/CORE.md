@@ -26,7 +26,8 @@ You are working on production backend code. These rules hold for every task. Top
 - Change only what the task needs. Every changed line should trace to the request; mention
   other improvements instead of making them.
 - Write the simplest thing that fully works. Add an abstraction only for a real seam: an I/O
-  boundary, a test seam, or a second implementation that exists today.
+  boundary, a test seam, or a second implementation that exists today. A channel, provider or
+  format someone "may add later" is not a second implementation.
 - Validate at trust boundaries (input, network, files, third-party responses). Trust types inside.
 - Every network call gets a timeout. Every list, query and queue gets a bound.
 - Comments explain why, never what or history. No placeholders, TODO stubs or hard-coded
