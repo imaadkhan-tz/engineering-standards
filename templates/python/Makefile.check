@@ -1,0 +1,36 @@
+# The single definition of done. CI runs `make check` verbatim, so "passes locally" and "passes in
+# CI" mean the same thing, and an agent has one command to run before saying it is finished.
+#
+# Merge these targets into the project Makefile (or translate to a justfile: same commands).
+# Every tool runs through `uv run --locked`, so it uses the version pinned in uv.lock, never
+# whatever happens to be on PATH, and fails if the lockfile is stale.
+# Recipe lines must start with a tab.
+
+UV_RUN := uv run --locked
+
+.PHONY: check fmt lint typecheck imports test test-fast
+
+## check: everything CI runs, in CI's order (cheapest first, so failures come fast)
+check: fmt lint typecheck imports test
+
+## fmt: fail if formatting would change anything; run `uv run ruff format` to fix
+fmt:
+	$(UV_RUN) ruff format --check .
+
+lint:
+	$(UV_RUN) ruff check .
+
+typecheck:
+	$(UV_RUN) pyright
+
+## imports: layer contracts; delete this target if the project has no .importlinter yet
+imports:
+	$(UV_RUN) lint-imports
+
+## test: the full suite, in parallel and random order (pytest-xdist, pytest-randomly)
+test:
+	$(UV_RUN) pytest -n auto
+
+## test-fast: the inner loop; skips tests that need Docker
+test-fast:
+	$(UV_RUN) pytest -m "not integration"

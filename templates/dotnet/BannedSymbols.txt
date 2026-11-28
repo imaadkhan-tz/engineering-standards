@@ -1,0 +1,53 @@
+# Read by Microsoft.CodeAnalysis.BannedApiAnalyzers (diagnostic RS0030).
+# Format: <documentation comment ID>;<message shown at the call site>
+# T: bans a type and every member. M: matches one exact signature: an ID without a parameter list
+# matches only the parameterless overload, so list each overload you mean to ban.
+# A justified exception is a local suppression with a reason, for example:
+#   #pragma warning disable RS0030 // Composition root: the one place TimeProvider.System is referenced.
+# Rule IDs in the messages refer to skills/dotnet-standards.
+
+# Sync-over-async blocks a thread-pool thread and starves the pool under load (NET-1).
+# GetAwaiter().GetResult() is left to VSTHRD002: banning TaskAwaiter.GetResult here would also flag
+# generated entry points, such as the xUnit v3 runner's Main, which RS0030 does not skip.
+P:System.Threading.Tasks.Task`1.Result;Blocks a thread-pool thread. Await the task instead (NET-1).
+M:System.Threading.Tasks.Task.Wait;Blocks a thread-pool thread. Await the task instead (NET-1).
+M:System.Threading.Tasks.Task.Wait(System.Int32);Blocks a thread-pool thread. Await the task instead (NET-1).
+M:System.Threading.Tasks.Task.Wait(System.Int32,System.Threading.CancellationToken);Blocks a thread-pool thread. Await the task instead (NET-1).
+M:System.Threading.Tasks.Task.Wait(System.Threading.CancellationToken);Blocks a thread-pool thread. Await the task instead (NET-1).
+M:System.Threading.Tasks.Task.Wait(System.TimeSpan);Blocks a thread-pool thread. Await the task instead (NET-1).
+M:System.Threading.Tasks.Task.Wait(System.TimeSpan,System.Threading.CancellationToken);Blocks a thread-pool thread. Await the task instead (NET-1).
+M:System.Threading.Tasks.Task.WaitAll(System.Threading.Tasks.Task[]);Blocks a thread-pool thread. Use await Task.WhenAll instead (NET-1).
+M:System.Threading.Tasks.Task.WaitAll(System.ReadOnlySpan{System.Threading.Tasks.Task});Blocks a thread-pool thread. Use await Task.WhenAll instead (NET-1).
+M:System.Threading.Tasks.Task.WaitAll(System.Collections.Generic.IEnumerable{System.Threading.Tasks.Task},System.Threading.CancellationToken);Blocks a thread-pool thread. Use await Task.WhenAll instead (NET-1).
+M:System.Threading.Tasks.Task.WaitAll(System.Threading.Tasks.Task[],System.Int32);Blocks a thread-pool thread. Use await Task.WhenAll instead (NET-1).
+M:System.Threading.Tasks.Task.WaitAll(System.Threading.Tasks.Task[],System.Int32,System.Threading.CancellationToken);Blocks a thread-pool thread. Use await Task.WhenAll instead (NET-1).
+M:System.Threading.Tasks.Task.WaitAll(System.Threading.Tasks.Task[],System.Threading.CancellationToken);Blocks a thread-pool thread. Use await Task.WhenAll instead (NET-1).
+M:System.Threading.Tasks.Task.WaitAll(System.Threading.Tasks.Task[],System.TimeSpan);Blocks a thread-pool thread. Use await Task.WhenAll instead (NET-1).
+M:System.Threading.Tasks.Task.WaitAny(System.Threading.Tasks.Task[]);Blocks a thread-pool thread. Use await Task.WhenAny instead (NET-1).
+M:System.Threading.Tasks.Task.WaitAny(System.Threading.Tasks.Task[],System.Int32);Blocks a thread-pool thread. Use await Task.WhenAny instead (NET-1).
+M:System.Threading.Tasks.Task.WaitAny(System.Threading.Tasks.Task[],System.Int32,System.Threading.CancellationToken);Blocks a thread-pool thread. Use await Task.WhenAny instead (NET-1).
+M:System.Threading.Tasks.Task.WaitAny(System.Threading.Tasks.Task[],System.Threading.CancellationToken);Blocks a thread-pool thread. Use await Task.WhenAny instead (NET-1).
+M:System.Threading.Tasks.Task.WaitAny(System.Threading.Tasks.Task[],System.TimeSpan);Blocks a thread-pool thread. Use await Task.WhenAny instead (NET-1).
+M:System.Threading.Thread.Sleep(System.Int32);Blocks a thread. Use await Task.Delay(delay, timeProvider, ct); in tests, advance a FakeTimeProvider (NET-1).
+M:System.Threading.Thread.Sleep(System.TimeSpan);Blocks a thread. Use await Task.Delay(delay, timeProvider, ct); in tests, advance a FakeTimeProvider (NET-1).
+
+# Ambient clock: untestable time and local-time bugs (NET-9).
+P:System.DateTime.Now;Inject TimeProvider and call GetUtcNow() (NET-9).
+P:System.DateTime.UtcNow;Inject TimeProvider and call GetUtcNow() (NET-9).
+P:System.DateTime.Today;Inject TimeProvider and derive the date in an explicit time zone (NET-9).
+P:System.DateTimeOffset.Now;Inject TimeProvider and call GetUtcNow() (NET-9).
+P:System.DateTimeOffset.UtcNow;Inject TimeProvider and call GetUtcNow() (NET-9).
+
+# A parameterless HttpClient per call: socket exhaustion, and DNS changes never seen (NET-5).
+# new HttpClient(handler) stays allowed for the one long-lived client over SocketsHttpHandler.
+M:System.Net.Http.HttpClient.#ctor;Use IHttpClientFactory (a typed client) or one long-lived HttpClient over SocketsHttpHandler with PooledConnectionLifetime (NET-5).
+
+# Unsafe deserialization. Already an error (SYSLIB0011) and non-functional since .NET 9; this line covers netstandard and .NET Framework targets.
+T:System.Runtime.Serialization.Formatters.Binary.BinaryFormatter;BinaryFormatter is unsafe for any input. Use System.Text.Json with explicit types.
+
+# EF Core. Inert in projects that do not reference EF Core.
+M:Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.Migrate(Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade);Apply migrations from the deploy pipeline with a bundle or an idempotent script (NET-14).
+M:Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.Migrate(Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade,System.String);Apply migrations from the deploy pipeline with a bundle or an idempotent script (NET-14).
+M:Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.MigrateAsync(Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade,System.Threading.CancellationToken);Apply migrations from the deploy pipeline with a bundle or an idempotent script (NET-14).
+M:Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.MigrateAsync(Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade,System.String,System.Threading.CancellationToken);Apply migrations from the deploy pipeline with a bundle or an idempotent script (NET-14).
+T:Microsoft.EntityFrameworkCore.ProxiesExtensions;Lazy-loading proxies turn property access into hidden queries (N+1). Project the data you need (NET-12).

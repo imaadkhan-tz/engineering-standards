@@ -1,0 +1,48 @@
+# Snippet to MERGE into pyproject.toml. Do not copy this file into a project root as-is:
+# pytest >= 9 treats a root-level `pytest.toml` as the config file (it expects a `[pytest]` table and
+# takes precedence over pyproject.toml, even when empty), which would silently drop this config.
+#
+# Uses the native-TOML `[tool.pytest]` table (pytest >= 9.0). On pytest 8, rename the table to
+# `[tool.pytest.ini_options]`, write addopts as one string, and replace `strict = true` with
+# `--strict-markers --strict-config` in addopts plus `xfail_strict = true`.
+#
+# Checked against pytest 9.2.0, pytest-asyncio 1.5.0, pytest-randomly 5.1.0, pytest-socket 0.8.1,
+# pytest-xdist 3.8.0 (2026-11-28).
+
+[tool.pytest]
+minversion = "9.0"
+testpaths = ["tests"]
+
+# strict = true turns on strict_config, strict_markers, strict_xfail (an xfail that passes fails the
+# run) and strict_parametrization_ids (duplicate ids fail). A typo in a marker or option is an error,
+# not a silently skipped test.
+strict = true
+
+addopts = [
+    "-ra",                        # summarise every non-passing outcome, including skips and xfails
+    "--import-mode=importlib",    # tests import the installed package, never the working directory
+    "--disable-socket",           # pytest-socket: a unit test that touches the network fails
+    "--allow-unix-socket",        # the Docker socket, needed by testcontainers
+    "--allow-hosts=127.0.0.1,localhost,::1",  # testcontainers maps container ports to localhost
+]
+
+# A warning is a future break. Turn them into errors and whitelist specific ones with a reason.
+filterwarnings = [
+    "error",
+    # Example of a justified exception (keep the reason and an exit condition next to it):
+    # "ignore:datetime.datetime.utcfromtimestamp:DeprecationWarning:some_untyped_lib.*",  # upstream #123
+]
+
+# pytest-asyncio strict mode: only tests marked @pytest.mark.asyncio run on the loop, so an async test
+# that forgets the marker fails instead of passing without being awaited. Setting the fixture loop
+# scope explicitly avoids a deprecation warning that `filterwarnings = error` would turn into a failure.
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+
+markers = [
+    "integration: needs Docker (testcontainers); excluded from the fast loop with -m 'not integration'",
+]
+
+# pytest-randomly shuffles test order on every run and prints the seed; rerun a failure with
+# `--randomly-seed=<seed>` (or `--randomly-seed=last`). Nothing to configure here.
+# pytest-xdist: run with `-n auto` in CI. Keep it out of addopts so a single test runs without workers.

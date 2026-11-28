@@ -23,6 +23,12 @@ class StopGateTest(unittest.TestCase):
         self.assertEqual(result.json.get("decision"), "block")
         self.assertIn("3 failed", result.json["reason"])
 
+    def test_check_may_be_an_argument_list(self):
+        repo = git_repo({"hooks": {"stop_gate": "on"}, "check": ["sh", "-c", "echo boom; exit 3"]})
+        result = run_hook("stop_gate.py", {"cwd": str(repo)})
+        self.assertEqual(result.json.get("decision"), "block")
+        self.assertIn("sh -c", result.json["reason"])
+
     def test_passing_check_allows_stop(self):
         repo = git_repo({"hooks": {"stop_gate": "on"}, "check": "true"})
         self.assertEqual(run_hook("stop_gate.py", {"cwd": str(repo)}).stdout, "")

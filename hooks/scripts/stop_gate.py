@@ -42,12 +42,18 @@ def main(event: Dict[str, Any]) -> int:
     if not has_changes(root):
         return 0
     timeout = int(config.get("check_timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
+    # A list is run as an argument vector; a string goes through the shell so `a && b` works.
+    # Either way the command comes from the repository's own config, written by its maintainers.
+    as_list = isinstance(command, list)
+    if as_list:
+        command = [str(part) for part in command]
+    display = " ".join(command) if as_list else str(command)
     try:
         result = subprocess.run(
-            command, cwd=root, shell=True, capture_output=True, text=True, timeout=timeout, check=False
-        )  # noqa: S602 - the command comes from the repository's own config, written by its maintainers.
+            command, cwd=root, shell=not as_list, capture_output=True, text=True, timeout=timeout, check=False
+        )
     except subprocess.TimeoutExpired:
-        emit_json({"decision": "block", "reason": f"`{command}` did not finish within {timeout}s. Find out why before finishing."})
+        emit_json({"decision": "block", "reason": f"`{display}` did not finish within {timeout}s. Find out why before finishing."})
         return 0
     if result.returncode == 0:
         return 0
@@ -56,7 +62,7 @@ def main(event: Dict[str, Any]) -> int:
         {
             "decision": "block",
             "reason": (
-                f"The project check `{command}` failed (exit {result.returncode}). Fix the cause before "
+                f"The project check `{display}` failed (exit {result.returncode}). Fix the cause before "
                 f"reporting done; do not weaken tests or suppress checks to get green.\n\n{tail}"
             ),
         }

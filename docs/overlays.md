@@ -50,7 +50,7 @@ Both plugins read `.claude/engineering-standards.json` in the repository. An ove
 
 | Key | Meaning | Default |
 |---|---|---|
-| `check` | command the stop gate runs, and the definition of done | none |
+| `check` | command the stop gate runs, and the definition of done: a shell string (`"make check"`) or an argument list (`["make", "check"]`) | none |
 | `check_timeout_seconds` | stop-gate timeout | 600 |
 | `python_type_checker` | `pyright`, `mypy` or `none`, for post-edit feedback | `pyright` |
 | `hooks.<name>` | mode per hook (see `docs/enforcement.md`) | see that page |

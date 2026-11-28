@@ -1,0 +1,85 @@
+# Ruff baseline for backend Python services.
+# Assumes ruff >= 0.17 and Python 3.12+. Every family below was checked against `ruff linter`
+# on ruff 0.17.6 (2026-11-28).
+#
+# To use inside pyproject.toml instead of a standalone file, prefix every table with `tool.`:
+# [lint] becomes [tool.ruff.lint], and so on. /standards:setup does this merge for you.
+
+# Match this to the floor of `requires-python`. Ruff reads requires-python from pyproject.toml when
+# this file sits next to it, but stating it here keeps a standalone config honest.
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[format]
+docstring-code-format = true
+
+[lint]
+# A curated set, not ALL. Each family is here because it catches a defect class that reviewers miss
+# or that generated code produces often.
+select = [
+    "E", "W",   # pycodestyle: errors and warnings that the formatter does not fix
+    "F",        # Pyflakes: undefined names, unused imports and variables
+    "I",        # isort: deterministic import order, so diffs only show real changes
+    "B",        # flake8-bugbear: mutable defaults (B006), raise without from (B904), loop closures
+    "UP",       # pyupgrade: modern syntax for target-version (PEP 585/604/695)
+    "SIM",      # flake8-simplify
+    "C4",       # flake8-comprehensions
+    "PT",       # flake8-pytest-style: pytest.raises too broad (PT011), unittest asserts (PT009)
+    "RUF",      # Ruff-specific: dangling asyncio tasks (RUF006), mutable class defaults (RUF012)
+    "S",        # flake8-bandit: shell=True, pickle, yaml.load, requests without timeout (S113)
+    "BLE",      # flake8-blind-except: `except Exception` that hides bugs (BLE001)
+    "DTZ",      # flake8-datetimez: naive datetimes, datetime.utcnow() (DTZ003)
+    "T20",      # flake8-print: print() in service code; use the logger
+    "RET",      # flake8-return
+    "PL",       # Pylint: magic values, too many branches/args, global statements
+    "TRY",      # tryceratops: verbose re-raise (TRY201), raise in try (TRY301), log.error in except (TRY400)
+    "PERF",     # Perflint
+    "ASYNC",    # flake8-async: blocking HTTP, open() and sleep inside async def (ASYNC210/230/251)
+    "N",        # pep8-naming
+    "ERA",      # eradicate: commented-out code
+    "PTH",      # flake8-use-pathlib
+    "ARG",      # flake8-unused-arguments: unused args usually mean a missing behaviour or a dead seam
+    "G",        # flake8-logging-format: no f-strings in log calls (G004); pass structured fields
+    "LOG",      # flake8-logging: root logger calls (LOG015), exc_info misuse
+    "PGH",      # pygrep-hooks: blanket `type: ignore` (PGH003) and blanket `noqa` (PGH004)
+    "TID",      # flake8-tidy-imports: banned APIs below (TID251)
+    "FAST",     # FastAPI: non-Annotated dependencies (FAST002), unused path params (FAST003)
+]
+
+ignore = [
+    # The formatter owns line length. E501 would flag long strings and URLs the formatter leaves alone.
+    "E501",
+    # TRY003 wants every message moved into the exception class. Domain errors here carry structured
+    # fields; a short message at the raise site reads better and loses nothing.
+    "TRY003",
+    # PLR0913 (too many arguments) fires on keyword-only constructors and FastAPI endpoints whose
+    # parameters are declared dependencies. Review catches real long parameter lists.
+    "PLR0913",
+]
+
+# Not selected, on purpose:
+# - ANN: pyright strict already fails on missing annotations (reportMissingParameterType and friends).
+# - D: docstring linting rewards restating the function name. Review docstrings for contracts instead.
+# - FBT: worthwhile in libraries; too noisy in services with keyword-only flags. Add it if you publish an SDK.
+# - COM, ISC, Q: conflict with `ruff format`.
+
+[lint.per-file-ignores]
+# assert is the pytest idiom (S101), and literal expected values are the point of a test (PLR2004).
+"tests/**/*.py" = ["S101", "PLR2004"]
+"**/conftest.py" = ["S101", "PLR2004"]
+
+[lint.flake8-tidy-imports.banned-api]
+# Pydantic v1 APIs still import from v2 and work, with a deprecation warning that most code never sees.
+"pydantic.validator".msg = "Pydantic v1 API. Use pydantic.field_validator."
+"pydantic.root_validator".msg = "Pydantic v1 API. Use pydantic.model_validator."
+"pydantic.v1".msg = "Pydantic v1 compatibility layer. Use the v2 API."
+"pytz".msg = "Use zoneinfo.ZoneInfo (stdlib)."
+
+[lint.flake8-pytest-style]
+fixture-parentheses = false
+mark-parentheses = false
+
+[lint.pylint]
+# The default of 12 branches lets real complexity through; 10 matches what reviewers flag.
+max-branches = 10
