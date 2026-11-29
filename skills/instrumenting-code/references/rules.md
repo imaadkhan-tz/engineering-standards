@@ -195,11 +195,21 @@ log.info("user.signed_up", user_id=user.id)                                    #
 
 raise RefreshFailed(f"token endpoint returned {resp.status_code}: {resp.text}")  # Bad: logged upstream
 raise RefreshFailed(f"token endpoint returned {resp.status_code}", oauth_error)  # Good: code only
+
+log.warning("token.refresh_failed", error=body.get("error"),
+            error_description=body.get("error_description"))  # Bad: free text from the provider
+log.warning("token.refresh_failed", partner=partner, status=resp.status_code,
+            error=body.get("error"))                          # Good: the enumerated OAuth code
 ```
 An exception message is a log line written by whoever catches it: the handler that logs it, the
 framework's error middleware, the error reporter. A response body in an exception message reaches the logs
 even when every log call in your function is clean, and token endpoints echo credentials in error bodies.
 When you add logging to a function, fix the exception messages it raises in the same change.
+Free-text error fields from a third party (OAuth `error_description`, a provider's `message` or `detail`)
+are untrusted input that can echo request parameters, so log the enumerated code (`error`, an error type, a
+status) and leave the free text out; capping or masking it does not make it safe. When the code alone is
+not enough to diagnose a provider, record the free text where access is controlled (a ticket, an
+incident note), not in the logs.
 Configure a redaction processor (structlog) or `Microsoft.Extensions.Compliance.Redaction` with data
 classification attributes (.NET) so that known-sensitive keys are scrubbed even if a call site slips; see
 [structured-logging.md](structured-logging.md). Also scrub URLs (query strings carry tokens), exception

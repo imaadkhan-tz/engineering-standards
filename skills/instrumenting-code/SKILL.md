@@ -74,6 +74,7 @@ Log an exception once, at the boundary that handles it: that rule is ERR-7 and a
 ## Red flags
 - `log.info(f"...")`, `logger.error("..." + x)`, `"...".format(` or `%` inside a log call; `$"..."` inside `_logger.Log*`.
 - `token`, `password`, `secret`, `authorization`, `api_key`, `cookie`, `set-cookie` appearing as a log field or span attribute, or a whole `request.headers`, `request.json()` or settings object being logged.
+- A provider's free-text error field (`error_description`, `message`, `detail`) logged or put in an exception message; log the enumerated code instead.
 - `raise SomeError(f"...{resp.text}")` or `{response.content}` / `{body}` in an exception message: whoever catches and logs it writes the body to the logs.
 - `except ...: log.exception(...); raise` in a layer that does not handle the error.
 - `log.error` for a 404, a validation failure, or a declined card.

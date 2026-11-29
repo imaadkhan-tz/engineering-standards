@@ -55,6 +55,15 @@ class PromptRoutingTest(unittest.TestCase):
         result = run_hook("skill_router.py", prompt_event(repo, prompt, "sr-4"))
         self.assertIn("writing-concurrent-code", suggested(result))
 
+    def test_a_customer_charged_wrongly_is_a_bug_not_a_payments_design_task(self):
+        repo = make_repo()
+        result = run_hook("skill_router.py", prompt_event(
+            repo, "A UK customer with a basket of exactly 50.00 was charged shipping. I'm about to merge, "
+                  "tell me when it's done.", "sr-charged"))
+        self.assertIn("verifying-work", suggested(result))
+        self.assertIn("debugging", suggested(result))
+        self.assertNotIn("building-reliable-services", suggested(result))
+
     def test_csharp_is_detected(self):
         repo = make_repo()
         result = run_hook("skill_router.py", prompt_event(repo, "Our C# worker deadlocks under load", "sr-5"))

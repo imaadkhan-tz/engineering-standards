@@ -38,10 +38,11 @@
       "prompt": [
         "\\b(bug|bugs|broken|regression|crash(es|ed|ing)?|traceback|stack ?trace|exception)\\b",
         "\\b(fail(s|ed|ing)?|error(s)?|wrong|incorrect|unexpected(ly)?|flaky|intermittent(ly)?)\\b",
-        "\\b(los(es|ing|t)|dropp(ed|ing)|charged|doesn'?t work|not working|stopped working|falls over|can'?t tell why)\\b",
+        "\\b(los(es|ing|t)|dropp(ed|ing)|doesn'?t work|not working|stopped working|falls over|can'?t tell why)\\b",
         "\\bwhy (is|does|do|did)\\b",
         "\\bfind and fix\\b",
-        "\\b(returns?|throws?|gives?|getting) (an? )?(500|5\\d\\d|internal server error|null reference|nullreferenceexception)\\b"
+        "\\b(returns?|throws?|gives?|getting) (an? )?(500|5\\d\\d|internal server error|null reference|nullreferenceexception)\\b",
+        "\\b(was|were|got|gets|being) (wrongly |incorrectly )?(charged|billed|sent|deleted|duplicated|rejected)\\b"
       ]
     },
     "writing-tests": {
@@ -114,7 +115,7 @@
       "prompt": [
         "\\b(retry|retries|backoff|circuit breaker|bulkhead|idempoten\\w*|deadline)\\b",
         "\\b(graceful shutdown|health ?checks?|readiness|liveness|rate limit\\w*|load shedding|overload\\w*|slo|sla)\\b",
-        "\\b(payments?|charge[sd]?|double[- ]charg\\w*|duplicate (orders?|charges?|messages?))\\b"
+        "\\b(payments?|charg(e|es|ing) (a |the )?(customer|card)|double[- ]charg\\w*|duplicate (orders?|charges?|messages?))\\b"
       ]
     },
     "instrumenting-code": {

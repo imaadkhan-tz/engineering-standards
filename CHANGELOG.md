@@ -3,6 +3,16 @@
 All notable changes to this plugin. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-11-29
+
+### Changed
+- OBS-6: log a provider's enumerated error code (OAuth `error`), never its free-text `error_description`,
+  `message` or `detail`, even capped or masked. The instrumenting-code red flags and the eval grader say so.
+
+### Fixed
+- `skill_router` no longer reads "was charged" as a payments task, which had crowded out `verifying-work`;
+  that case now loads its skill in 3 of 3 runs.
+
 ## [0.3.0] - 2026-11-29
 
 ### Added
