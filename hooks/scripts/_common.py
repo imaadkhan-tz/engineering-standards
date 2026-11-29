@@ -37,6 +37,7 @@ DEFAULT_MODES: Dict[str, str] = {
     "scan_diff": "on",
     "stop_gate": "off",
     "guard_destructive": "ask",
+    "skill_router": "on",
 }
 
 VALID_MODES: Dict[str, frozenset] = {
@@ -46,6 +47,7 @@ VALID_MODES: Dict[str, frozenset] = {
     "scan_diff": frozenset({"on", "off"}),
     "stop_gate": frozenset({"on", "off"}),
     "guard_destructive": frozenset({"ask", "block", "off"}),
+    "skill_router": frozenset({"on", "off"}),
 }
 
 # Type checkers post_edit_check knows how to run. pyright is the plugin's default and "none" runs

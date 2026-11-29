@@ -1,0 +1,162 @@
+{
+  "description": "Signals skill_router.py uses to name the skills that fit a request. A rule matches when any of its `prompt` patterns (case-insensitive regular expressions) appears in the prose of the user's message (fenced code blocks removed), when a `code` pattern appears anywhere in it including pasted code, or, for language packs, when a file with one of its extensions is edited. Keep patterns specific: a suggestion the model ignores costs context and trust.",
+  "max_topic_suggestions": 3,
+  "skills": {
+    "python-standards": {
+      "kind": "language",
+      "prompt": [
+        "\\bpython\\d*(\\.\\d+)?\\b",
+        "\\b(fastapi|pydantic|sqlalchemy|alembic|pytest|django|flask|asyncio|uvicorn|pyproject|conftest)\\b",
+        "\\b\\w+\\.py\\b",
+        "\\buv (add|sync|lock|run)\\b"
+      ],
+      "files": [
+        ".py",
+        ".pyi",
+        "pyproject.toml",
+        "uv.lock",
+        "conftest.py"
+      ]
+    },
+    "dotnet-standards": {
+      "kind": "language",
+      "prompt": [
+        "(^|[^\\w])(c#|\\.net)(?=\\W|$)",
+        "\\b(dotnet|asp\\.net( core)?|ef core|entity framework|nuget|xunit|nunit|blazor)\\b",
+        "\\b\\w+\\.(cs|csproj|sln|slnx)\\b"
+      ],
+      "files": [
+        ".cs",
+        ".csproj",
+        ".sln",
+        ".slnx",
+        "Directory.Build.props",
+        "Directory.Packages.props"
+      ]
+    },
+    "debugging": {
+      "prompt": [
+        "\\b(bug|bugs|broken|regression|crash(es|ed|ing)?|traceback|stack ?trace|exception)\\b",
+        "\\b(fail(s|ed|ing)?|error(s)?|wrong|incorrect|unexpected(ly)?|flaky|intermittent(ly)?)\\b",
+        "\\b(los(es|ing|t)|dropp(ed|ing)|charged|doesn'?t work|not working|stopped working|falls over|can'?t tell why)\\b",
+        "\\bwhy (is|does|do|did)\\b",
+        "\\bfind and fix\\b",
+        "\\b(returns?|throws?|gives?|getting) (an? )?(500|5\\d\\d|internal server error|null reference|nullreferenceexception)\\b"
+      ]
+    },
+    "writing-tests": {
+      "prompt": [
+        "\\b(write|add|adding|writing|update|extend|need|missing)\\b[^.\\n]{0,40}\\btests?\\b",
+        "\\b(unit|integration|regression|property[- ]based) tests?\\b",
+        "\\btest[- ]first\\b|\\btdd\\b",
+        "\\b(mock|mocks|mocking|fake|fakes|stub|fixture|fixtures|test doubles?)\\b",
+        "\\bflaky tests?\\b"
+      ]
+    },
+    "handling-errors": {
+      "prompt": [
+        "\\b(retry|retries|retrying|fallback|fall back|falls back)\\b",
+        "\\b(time[sd]? ?out|timeouts?|timed out)\\b",
+        "\\b(robust|resilien\\w*|gracefully|degrade\\w*|fault[- ]toleran\\w*)\\b",
+        "\\b(error handling|exception handling|try/except|try/catch|swallow\\w*|catch(es|ing)? (all|every))\\b",
+        "\\b(flaky|unreliable|unavailable) (dependency|service|upstream|api)\\b",
+        "\\b(validat\\w+|reject\\w*) (the )?(input|request|payload|body)\\b"
+      ]
+    },
+    "securing-boundaries": {
+      "prompt": [
+        "\\b(auth\\w*|permissions?|access control|rbac|owner(ship)?|tenant\\w*)\\b",
+        "\\{\\w*_?id\\}|\\bby id\\b",
+        "\\b(password\\w*|secrets?|api keys?|credentials?|jwt|oauth|oidc|pkce|cookies?|session (cookies?|fixation|tokens?|ids?)|log ?in|sign ?in|csrf|cors|webhooks?|signatures?)\\b",
+        "\\b(sql injection|injection|ssrf|xss|path traversal|deserializ\\w*|upload\\w*|encrypt\\w*|decrypt\\w*|hash(es|ing)? passwords?)\\b",
+        "\\b(user[- ]supplied|untrusted|external input)\\b"
+      ]
+    },
+    "verifying-work": {
+      "prompt": [
+        "\\b(about to|before (i|we)|ready to) (merge|ship|deploy|release|commit|open a pr)\\b",
+        "\\btell me (when|once) (it'?s|it is) (done|fixed|working|ready)\\b",
+        "\\b(is it|make sure it'?s|confirm (it'?s|it is)) (done|fixed|working|passing)\\b",
+        "\\b(hand ?off|handover|sign[- ]off)\\b",
+        "\\bmake sure (the )?(checks|tests) (actually )?pass\\b"
+      ]
+    },
+    "writing-concurrent-code": {
+      "prompt": [
+        "\\b(async|await|asyncio|event loop|coroutines?)\\b",
+        "\\b(threads?|threading|thread[- ]pool|locks?|mutex|semaphores?|channels?|race conditions?|deadlocks?)\\b",
+        "\\b(background (jobs?|tasks?|workers?|services?)|hosted services?|workers?|consumers?|queues?)\\b",
+        "\\b(concurren\\w*|in parallel|fan[- ]out|under load|requests per second|rps|throughput|p99|p95)\\b",
+        "\\b(task\\.result|getawaiter\\(\\)\\.getresult|thread\\.sleep)\\b"
+      ],
+      "code": [
+        "\\basync\\s+def\\b[\\s\\S]{0,4000}?\\b(time\\.sleep|requests\\.(?:get|post|put|patch|delete|request))\\(",
+        "(\\.Result\\b|\\.Wait\\(\\)|GetAwaiter\\(\\)\\.GetResult\\(\\)|Thread\\.Sleep\\()"
+      ]
+    },
+    "designing-apis": {
+      "prompt": [
+        "\\b(endpoints?|rest(ful)? api|http api|public api|api contract|openapi|status codes?|pagination|paginat\\w+|idempoten\\w*)\\b",
+        "\\b(get|post|put|patch|delete) /\\S+",
+        "\\b(design|define|shape)\\b[^.\\n]{0,20}\\b(the |an |our )?api\\b",
+        "\\b(request|response) (contract|shape|schema|body|format)\\b",
+        "\\bapi (design|contract|versioning)\\b"
+      ]
+    },
+    "evolving-schemas": {
+      "prompt": [
+        "\\b(migrations?|schema|alembic|ef migrations?|ddl)\\b",
+        "\\b(rename|add|drop|backfill)\\b[^.\\n]{0,30}\\b(column|table|index|constraint)\\b",
+        "\\b(transactions?|isolation level|deadlock|unique constraint|foreign key|outbox)\\b"
+      ]
+    },
+    "building-reliable-services": {
+      "prompt": [
+        "\\b(retry|retries|backoff|circuit breaker|bulkhead|idempoten\\w*|deadline)\\b",
+        "\\b(graceful shutdown|health ?checks?|readiness|liveness|rate limit\\w*|load shedding|overload\\w*|slo|sla)\\b",
+        "\\b(payments?|charge[sd]?|double[- ]charg\\w*|duplicate (orders?|charges?|messages?))\\b"
+      ]
+    },
+    "instrumenting-code": {
+      "prompt": [
+        "\\b(logs?|logging|logger|structured logs?|metrics?|tracing|traces?|spans?|observability|opentelemetry|otel|telemetry|dashboards?|alert(s|ing)?)\\b",
+        "\\b(debug|diagnose|troubleshoot) (it|this|them|issues)? ?in production\\b",
+        "\\bcan'?t tell (why|what|which)\\b"
+      ]
+    },
+    "optimizing-performance": {
+      "prompt": [
+        "\\b(slow|slower|latency|p9\\d|performance|perf|optimi[sz]\\w*|speed up|faster|n\\+1|cach(e|es|ing)|profil\\w*|memory (leak|usage)|cpu|throughput)\\b"
+      ]
+    },
+    "managing-dependencies": {
+      "prompt": [
+        "\\b(dependency|dependencies|third[- ]party|packages?|(?<!standard\\s)librar(y|ies)|upgrade|bump|lock ?file|vulnerab\\w*|cves?|supply chain)\\b",
+        "\\b(pip|npm|nuget|uv) (install|add)\\b"
+      ]
+    },
+    "designing-modules": {
+      "prompt": [
+        "\\b(refactor\\w*|redesign\\w*|architecture|module boundar\\w*|abstraction|interfaces?|extensib\\w*|pluggable|providers?|channels?|strategy pattern)\\b",
+        "\\b(design|structure) (the|a|this|our)\\b",
+        "\\b(may|might|will|'ll) (probably |eventually |likely )?(want|need|add)\\b",
+        "\\b(at some point|later on|in the future|down the line)\\b",
+        "\\b(build|do|structure) it properly\\b",
+        "\\b(add|build|create|introduce) an? [\\w-]+ (service|module|layer|component)\\b"
+      ]
+    },
+    "review": {
+      "prompt": [
+        "\\breview\\b[^.\\n]{0,30}\\b(diff|change|changes|pr|pull request|code|branch|commit|patch)\\b",
+        "\\bcode review\\b",
+        "\\b(look over|check) (my|this|the) (diff|changes|pr|branch)\\b"
+      ]
+    },
+    "harden": {
+      "prompt": [
+        "\\b(harden|try to break|break (it|this|my)|adversarial|attack (it|this)|stress[- ]test)\\b",
+        "\\bedge cases?\\b[^.\\n]{0,30}\\b(test|probe|find)\\b|\\b(find|probe|test)\\b[^.\\n]{0,30}\\bedge cases?\\b"
+      ]
+    }
+  }
+}

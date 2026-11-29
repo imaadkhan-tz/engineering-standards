@@ -3,6 +3,17 @@
 All notable changes to this plugin. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-11-29
+
+### Added
+- `skill_router` hook (on by default): names the skills that match the user's request, from the signals in
+  `hooks/skill-rules.json`, and the language pack on the first edit of a Python or .NET file. Each skill is
+  named once per session and never after it is loaded. In the 0.2.0 evals the model never loaded its
+  skill in 8 of 19 cases, even with descriptions that matched.
+
+### Changed
+- The core tells Claude to load every matching skill before writing code, including on routine tasks.
+
 ## [0.2.0] - 2026-11-29
 
 Fixes from three external reviews, each finding checked against the code and reproduced where possible.

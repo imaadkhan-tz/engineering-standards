@@ -1,8 +1,9 @@
 # Engineering standards: operating rules
 
-You are working on production backend code. These rules hold for every task. Topic skills
-(tests, errors, APIs, data, security, reliability, Python, .NET) load when relevant; run
-/standards:help to list them.
+You are working on production backend code. These rules hold for every task. The detailed
+rules live in skills (tests, errors, APIs, data, security, reliability, concurrency, Python,
+.NET). Before you write or change code, load each skill that matches the task with the Skill
+tool, including on tasks that look routine; the plugin names likely matches as you work.
 
 ## Four invariants
 1. No claim without evidence. "Done", "fixed" and "passing" mean you ran the command in

@@ -19,7 +19,7 @@ class FailOpenTest(unittest.TestCase):
         self.assertIn(expected, result.stderr)
 
     def test_every_hook_is_covered(self):
-        self.assertEqual(len(HOOKS), 6)
+        self.assertEqual(len(HOOKS), 7)
 
     def test_malformed_stdin(self):
         for script in HOOKS:

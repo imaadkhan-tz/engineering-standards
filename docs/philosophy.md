@@ -24,7 +24,7 @@ checks that catch it when it doesn't.
 Instructions in prose are followed most of the time. If something must happen every time, it needs a
 mechanism: a hook, a lint rule, a type checker, a test, a database constraint. So the plugin ships both:
 - **Guides** steer the agent before it acts: a core of under 50 lines injected every session, topic skills that
-  load when relevant, and Python and .NET packs that load by file type.
+  load when relevant (a hook names the matching ones, because the model skips skills on tasks it feels sure of), and Python and .NET packs that load by file type.
 - **Sensors** check the result: hooks, repo templates for linters and analyzers, and fresh-context
   reviewer agents.
 

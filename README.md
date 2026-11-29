@@ -92,6 +92,7 @@ The hooks are Python standard library only, and they fail open.
 | Hook | Default | What it does |
 |---|---|---|
 | `session_start` | on | Injects the core |
+| `skill_router` | on | Names the skills that match your request, or the language pack for the file being edited, so Claude loads them instead of guessing (once per skill per session) |
 | `post_edit_check` | on | Runs ruff and pyright on each edited file and feeds failures back |
 | `scan_diff` | on | Flags slop in the lines just added (swallowed errors, `verify=False`, missing timeouts, `async void`, ...) |
 | `guard_tests` | ask | Asks before an edit skips a test, deletes a test or weakens an assertion |
