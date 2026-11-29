@@ -64,10 +64,10 @@ The full rule entries live in `references/`. All rules are listed in
 | `/standards:design` | Two or three genuinely different designs, compared, with a recommendation |
 | `/standards:spec` | A short spec with testable acceptance criteria, or `audit` of a spec against the code |
 | `/standards:adr` | Records a hard-to-reverse decision |
-| `/standards:harden` | Adversarial tests aimed at breaking the change; bugs are reported, not fixed |
+| `/standards:harden` | Adversarial tests aimed at breaking the change; bugs are reported, not fixed, and probes that pass are offered as regression tests |
 | `/standards:review` | Fresh-context parallel review; every finding is validated before it is reported |
 | `/standards:setup` | Installs repo templates without overwriting |
-| `/standards:doctor` | Read-only health check of hooks, tools, config and instruction files |
+| `/standards:doctor` | Health check of hooks, tools, config and instruction files; `--approve` approves the repo config's commands |
 | `/standards:audit-claude-md` | Trims CLAUDE.md / AGENTS.md to what the code cannot say |
 | `/standards:learn` | Turns a repeated correction into a lint rule, test, hook or one CLAUDE.md line |
 | `/standards:help` | Lists everything and recommends the right piece for a task |
@@ -78,7 +78,7 @@ The full rule entries live in `references/`. All rules are listed in
 | Agent | Looks for |
 |---|---|
 | `standards-reviewer` | The diff against these standards and the repo's own conventions |
-| `spec-reviewer` | The diff against the request: missing, extra, wrong |
+| `spec-reviewer` | The diff against the request: missing, extra, wrong (runs when there is a request or spec to compare against) |
 | `finding-validator` | Proves or rejects one finding with evidence |
 | `silent-failure-hunter` | Swallowed errors, plausible defaults, lost causes, uncapped retries |
 | `security-reviewer` | Object-level authz, injection, deserialization, secrets, SSRF, LLM tool privilege |
@@ -97,6 +97,10 @@ The hooks are Python standard library only, and they fail open.
 | `guard_tests` | ask | Asks before an edit skips a test, deletes a test or weakens an assertion |
 | `guard_destructive` | ask | Asks before a force-push, `reset --hard`, `rm -rf`, destructive SQL, `terraform destroy` and the like |
 | `stop_gate` | off | Runs your `check` command before Claude may finish |
+
+Commands a repository supplies in `.claude/engineering-standards.json` (`check`, `post_edit_commands`, or
+`mypy` / `basedpyright` as the type checker) run only after you approve that exact set with
+`/standards:doctor --approve`; any change to them needs a new approval. Built-in ruff and pyright runs need none.
 
 [docs/enforcement.md](docs/enforcement.md) separates what is enforced every time from what is guidance.
 
@@ -121,6 +125,8 @@ Conventions that span many repositories can live in a small overlay plugin that 
 - `make check` validates every skill, rule entry, agent, hook and manifest. A rule without a source,
   an exception or a full entry fails the build.
 - `make test` covers the hook scripts.
+- `make snippets` runs the reference code examples marked `<!-- snippet: id -->` and asserts the behaviour
+  their prose promises.
 - `make evals` runs `claude plugin eval` cases. Each case is a near-miss trap that the skill should
   prevent.
 - [docs/trophy-case.md](docs/trophy-case.md) records real bugs the plugin caught. It starts empty on

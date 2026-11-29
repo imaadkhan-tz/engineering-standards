@@ -53,7 +53,8 @@ https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agent
 that was already true, exercises a different branch, or mocks away the line that changed. Running it red
 once is the only proof it tests your change. This is the cheapest high-value check in this skill.
 
-**How:**
+**Bad / good:** Bad: a new test that has only ever been seen green. Good: keep the tests, drop the
+production change, watch the assertion fail, restore:
 ```bash
 # Keep the tests, drop the production change, run, restore.
 git stash push -- src/                      # or: git diff -- src/ > /tmp/fix.patch && git checkout -- src/
@@ -109,8 +110,9 @@ pipeline (routing, model binding, filters, DI), not a direct controller call.
 public API the tests already call), or running it needs production credentials. Then say what you ran
 instead and what remains unexercised (VER-9).
 
-**Source:** Willison, "Your job is to deliver code you have proven to work" (manual testing step);
-Anthropic, "Effective harnesses for long-running agents" (end-to-end testing "as a human user would").
+**Source:** Willison, "Your job is to deliver code you have proven to work" (manual testing step),
+https://simonwillison.net/2025/Dec/18/code-proven-to-work/ ; Anthropic, "Effective harnesses for long-running agents" (end-to-end testing
+"as a human user would"), https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents
 
 ---
 
@@ -132,8 +134,8 @@ Good: The reported failure was `POST /customers` with a UK postcode returning 50
 **Doesn't apply when:** the original symptom cannot be reproduced in this environment (production-only
 data). Say so, show the closest reproduction you have, and flag the gap.
 
-**Source:** superpowers `verification-before-completion` (a fixed bug needs the original symptom re-tested);
-CORE.md invariant 2.
+**Source:** superpowers `verification-before-completion` (a fixed bug needs the original symptom re-tested),
+https://github.com/obra/superpowers/tree/main/skills/verification-before-completion ; CORE.md invariant 2.
 
 ---
 
@@ -165,7 +167,8 @@ GNU Bash manual, "Pipelines" (`pipefail`), https://www.gnu.org/software/bash/man
 is a different claim from "CI will pass". One documented check command, run verbatim locally and in CI,
 gives agent and reviewer the same definition of done.
 
-**Where to find it, in order:** `.claude/engineering-standards.json` key `"check"`; `make check` / `just
+**Bad / good:** Bad: "tests pass" after running one file. Good: the repo's one documented check command, run
+verbatim. Where to find it, in order: `.claude/engineering-standards.json` key `"check"`; `make check` / `just
 check`; the CI workflow's test job; the repo's CLAUDE.md. Typical shapes:
 ```bash
 uv run ruff format --check . && uv run ruff check . && uv run pyright && uv run pytest
@@ -190,8 +193,8 @@ https://code.claude.com/docs/en/best-practices
 steps, editing tests, or solving a different problem. When you relay their report, you make their claim
 yours.
 
-**How:** `git diff` (or `git diff <base>...HEAD`) for what actually changed; re-run the tests it claims
-pass; spot-check one behaviour it claims to have added.
+**Bad / good:** Bad: "The subagent reports all tests pass." Good: `git diff` (or `git diff <base>...HEAD`) for
+what actually changed; re-run the tests it claims pass; spot-check one behaviour it claims to have added.
 
 **Enforced by:** review.
 
@@ -199,7 +202,7 @@ pass; spot-check one behaviour it claims to have added.
 findings (VER-8) instead.
 
 **Source:** superpowers `verification-before-completion` (an agent's completion is checked against the
-VCS diff, not its report).
+VCS diff, not its report), https://github.com/obra/superpowers/tree/main/skills/verification-before-completion
 
 ---
 
@@ -208,7 +211,8 @@ VCS diff, not its report).
 and the request sees what is actually there. Unvalidated findings are noise that trains people to ignore
 review, so each finding is checked before it is reported, and zero findings is a valid result.
 
-**How:** `/standards:review` runs the standards and spec reviewers plus relevant specialists in fresh
+**Bad / good:** Bad: the author re-reads their own diff in the context that wrote it. Good: `/standards:review`
+runs the standards and spec reviewers plus relevant specialists in fresh
 subagents; `finding-validator` tries to prove each finding and drops what it cannot.
 
 **Enforced by:** `/standards:review`.
@@ -237,7 +241,8 @@ Good: Not verified: the Blob storage path. No credentials here; the adapter's co
 
 **Doesn't apply when:** everything in the definition of done was verified. Then say so in one line.
 
-**Source:** Willison, "Your job is to deliver code you have proven to work"; CORE.md "Before handing off".
+**Source:** Willison, "Your job is to deliver code you have proven to work", https://simonwillison.net/2025/Dec/18/code-proven-to-work/ ;
+CORE.md "Before handing off".
 
 ---
 
@@ -246,7 +251,8 @@ Good: Not verified: the Blob storage path. No credentials here; the adapter's co
 among moved lines. Google's guide calls about 100 lines usually reasonable and about 1000 usually too large,
 and says a 200-line change spread across 50 files is usually too large as well.
 
-**How:** one logical change per PR; refactor first in its own commit or PR, with tests green before and
+**Bad / good:** Bad: a rename, a refactor and a new feature in one 900-line PR. Good: one logical change per
+PR; refactor first in its own commit or PR, with tests green before and
 after; then the behaviour change. Stack PRs when a feature is large.
 
 **Enforced by:** review; a size warning in CI if the team wants one.
@@ -264,7 +270,7 @@ Kent Beck, *Tidy First?* (structural and behavioural changes in separate commits
 forces the reviewer to reverse-engineer the problem; missing verification forces them to redo it or, more
 often, to approve on trust.
 
-**How:** see [handoff-and-pr.md](handoff-and-pr.md) for the template and a worked example.
+**Bad / good:** Bad: "Fix bug". Good: the template and worked example in [handoff-and-pr.md](handoff-and-pr.md).
 
 **Enforced by:** the PR template installed by `/standards:setup`; review.
 
@@ -280,7 +286,8 @@ output into the PR).
 **Why:** A broken commit on trunk blocks everyone and breaks `git bisect` for every future regression hunt.
 Long-lived branches turn integration into a merge event with its own bugs.
 
-**How:** squash or curate WIP commits before merge; never merge on red; branches live hours to a couple of
+**Bad / good:** Bad: merging WIP commits as they are, or merging on red. Good: squash or curate WIP commits
+before merge; never merge on red; branches live hours to a couple of
 days, with incomplete work behind a flag.
 
 **Enforced by:** branch protection with required status checks; CI.
@@ -297,7 +304,8 @@ https://trunkbaseddevelopment.com/
 blocking defect from a suggestion. Google's standard: approve once the change clearly improves the overall
 health of the code, even if it is not perfect.
 
-**How:** prefix non-blocking comments (`Nit:`, `Optional:`, `FYI:`); explain the reason for blocking ones;
+**Bad / good:** Bad: blocking on preference, or comments that don't say whether they block. Good: prefix
+non-blocking comments (`Nit:`, `Optional:`, `FYI:`); explain the reason for blocking ones;
 leave style to the formatter and linter.
 
 **Enforced by:** review.

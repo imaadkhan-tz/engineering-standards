@@ -52,6 +52,8 @@ dotnet_diagnostic.CA2200.severity = warning
 dotnet_diagnostic.CA2254.severity = warning
 # The number of placeholders must match the number of arguments.
 dotnet_diagnostic.CA2017.severity = warning
+# Do not evaluate an expensive argument for a log call that may be disabled (new in the .NET 10 SDK).
+dotnet_diagnostic.CA1873.severity = warning
 # Prefer [LoggerMessage] delegates. Visible, not gating: apply on hot paths.
 dotnet_diagnostic.CA1848.severity = suggestion
 

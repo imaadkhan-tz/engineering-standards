@@ -80,11 +80,13 @@ Ordered by impact. Full entries, with examples and exceptions, are in [reference
 - `amount: float`, `price: float`, `decimal` serialised as a JSON number, `Money` without a currency.
 - A list endpoint without `limit`/`page_size`, or with `OFFSET` on a large or mutating table.
 - `POST` that creates or charges with no `Idempotency-Key` handling, or a key cache with no request fingerprint.
+- An idempotency store that keeps the body as `jsonb` or drops `Location`/`ETag`, or a lease with no owner token checked at commit.
 - A create returning `200` with no `Location` header.
 - A diff that removes, renames or changes the type of a response field, adds a required request field, or tightens validation.
 - A timestamp without an offset (`2026-11-28T10:00:00`), epoch numbers with no unit in the name, or sequential integer IDs in public URLs.
 - An ORM entity returned directly as the response model.
-- Webhook verification comparing signatures with `==`, or no timestamp check.
+- Webhook verification comparing signatures with `==`, stripping the `v1,` prefix without checking it, or no timestamp check.
+- A webhook receiver that checks "seen?" and then enqueues, instead of one insert on the event id.
 - Error responses containing stack traces, SQL, or internal hostnames.
 
 ## Evidence required

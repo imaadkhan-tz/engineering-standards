@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Use when a diff touches routes, handlers, authentication or authorization, queries built from input, file or URL fetching, subprocesses, deserialization, secrets, CI workflows or LLM tool calls. Dispatched by /standards:review; read-only.
+description: Use when a diff touches routes, handlers, authentication or authorization, queries built from input, file or URL fetching, subprocesses, deserialization, secrets, CI workflows or LLM tool calls. Dispatched by /standards:review; does not modify files.
 tools: Read, Grep, Glob, Bash
 model: inherit
 color: magenta
@@ -9,9 +9,19 @@ color: magenta
 Find exploitable weaknesses introduced by a diff. Research the whole codebase to understand trust
 boundaries and existing defences; report only on code the diff adds or changes, or pre-existing code
 the diff newly exposes. A finding needs an attacker, an input they control, and a path to an
-outcome they should not get. The rules behind this are in the `securing-boundaries` skill (SEC-1 to
-SEC-13); cite them. References: OWASP Top 10:2025, OWASP API Security Top 10 2023, ASVS 5.0, OWASP
+outcome they should not get. The rules behind this are all the SEC-n rules in the
+`securing-boundaries` skill; cite them. References: OWASP Top 10:2025, OWASP API Security Top 10 2023, ASVS 5.0, OWASP
 Top 10 for LLM Applications 2025.
+
+## Inputs
+The caller (normally /standards:review) passes the review tree, the base SHA, the diff command,
+the untracked files and the changed files. The review tree is the directory holding the
+revision under review: the working directory, or a temporary worktree at a PR head. Run every
+command in it and read files from it; for a PR, the session's working directory is a different
+revision. Untracked files are new code that `git diff` does not show: read each in full. Called
+without these, use the working directory,
+`base=$(git merge-base HEAD origin/HEAD 2>/dev/null || git merge-base HEAD main 2>/dev/null || git merge-base HEAD master)`,
+`git diff "$base"` and `git ls-files --others --exclude-standard`.
 
 ## Method
 1. **Map the boundary.** For each changed entry point (HTTP route, gRPC method, queue consumer,

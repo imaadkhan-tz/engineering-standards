@@ -1,6 +1,6 @@
 # ASP.NET Core services
 
-Last verified: 2026-11-28. Assumes .NET 10, ASP.NET Core 10, Microsoft.Extensions.Http.Resilience 10.x,
+Last verified: 2026-11-29. Assumes .NET 10, ASP.NET Core 10, Microsoft.Extensions.Http.Resilience 10.x,
 OpenTelemetry .NET 1.21. Every snippet below compiled against those versions with the template
 baseline (warnings as errors, `latest-recommended`, banned APIs).
 
@@ -11,6 +11,7 @@ baseline (warnings as errors, `latest-recommended`, banned APIs).
 - NET-8 Constant message templates; `[LoggerMessage]` on hot paths
 - NET-9 Inject TimeProvider
 - NET-19 Thin endpoints, controllers and consumers; one handler style
+- NET-23 Strict System.Text.Json at the API boundary
 - Framework features to use before writing your own
 
 ---
@@ -209,9 +210,9 @@ Store instants as `DateTimeOffset` (UTC); keep `DateOnly`/`TimeOnly` for calenda
 
 ### NET-19 · SHOULD · Keep endpoints, controllers and consumers thin; pick one handler style per solution
 **Why:** Business logic in a controller or message consumer can't be reused between HTTP and the queue,
-and is tested only through the transport. The pattern that worked across the internal codebases this
-pack learned from: the endpoint or consumer binds input, authorizes, calls one handler, and maps the
-result; persistence lives in the handler. Mixing styles (some features with a mediator, some with
+and is tested only through the transport. The shape that keeps logic reusable and testable: the
+endpoint or consumer binds input, authorizes, calls one handler, and maps the result; persistence
+lives in the handler. Mixing styles (some features with a mediator, some with
 direct handler interfaces, some with logic in controllers) is what makes a codebase hard for people
 and agents to follow.
 
@@ -229,6 +230,63 @@ public Task Consume(ConsumeContext<OrderPaid> ctx) => _handler.HandleAsync(new M
 handler adds a hop and nothing else.
 
 **Source:** designing-modules DES-2 and DES-14; Jimmy Bogard, "Vertical Slice Architecture", https://www.jimmybogard.com/vertical-slice-architecture/
+
+---
+
+### NET-23 · SHOULD · Make System.Text.Json reject request bodies the model doesn't describe
+**Why:** ASP.NET Core binds JSON with `JsonSerializerDefaults.Web`, which ignores unknown properties,
+accepts `null` for a non-nullable `string`, leaves a missing record parameter at its default, reads
+`"2"` as the number 2 and lets the last duplicate property win. A body with `"isAdmin": true`, a
+misspelt field or a missing required value binds without error, and the handler runs on values the
+client never sent. This is the .NET side of Pydantic's `extra="forbid"` (SEC-2, ERR-5).
+
+**Bad / good:**
+```csharp
+// Bad: the defaults. {"customerRef":null,"quantity":"2","isAdmin":true} binds as CreateOrder(null, 2).
+app.MapPost("/orders", (CreateOrder body) => ...);
+
+// Good: strict at the API boundary. Each case above now returns 400 from a minimal API.
+builder.Services.ConfigureHttpJsonOptions(o =>
+{
+    var json = o.SerializerOptions;                      // keeps the Web defaults' camelCase naming
+    json.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
+    json.RespectNullableAnnotations = true;              // .NET 9+: null for a non-nullable member fails
+    json.RespectRequiredConstructorParameters = true;    // .NET 9+: a missing record parameter fails
+    json.NumberHandling = JsonNumberHandling.Strict;     // the Web defaults read "2" as 2
+    json.AllowDuplicateProperties = false;               // .NET 10
+});
+
+public sealed record CreateOrder(string CustomerRef, int Quantity);
+
+// Polymorphic input only through an allow-list; an unknown discriminator fails.
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
+[JsonDerivedType(typeof(CardPayment), "card")]
+[JsonDerivedType(typeof(BankPayment), "bank")]
+public abstract record PaymentMethod;
+```
+- Controllers: the same settings in `AddControllers().AddJsonOptions(o => ...)`.
+- `JsonSerializerOptions.Strict` (.NET 10) sets all five but has no camelCase policy and matches names
+  case-sensitively, so on an existing API set the properties on the Web options as above rather than
+  swapping presets.
+- `RespectNullableAnnotations` also applies when writing: a null in a non-nullable response property
+  throws. That is a bug surfacing, not a reason to turn it off.
+- A body with no discriminator at all, bound to an abstract base, throws `NotSupportedException`, which
+  minimal APIs turn into a 500. Test that case and map it to 400.
+- Never Newtonsoft `TypeNameHandling` other than `None` (SEC-3).
+
+**Enforced by:** a test per endpoint that posts an unknown property, a null for a required field and a
+missing field, and expects 400; review.
+
+**Doesn't apply when:** reading third-party responses, where a tolerant reader is correct (API-2);
+`HttpClient`'s `ReadFromJsonAsync` uses its own Web defaults, not `ConfigureHttpJsonOptions`. A public
+API that has promised to ignore unknown fields can't turn this on without a new version.
+
+**Source:** System.Text.Json, "Handle unmapped members",
+https://learn.microsoft.com/dotnet/standard/serialization/system-text-json/missing-members ; "Respect
+nullable annotations", https://learn.microsoft.com/dotnet/standard/serialization/system-text-json/nullable-annotations ;
+"Required properties", https://learn.microsoft.com/dotnet/standard/serialization/system-text-json/required-properties ;
+"Polymorphic serialization", https://learn.microsoft.com/dotnet/standard/serialization/system-text-json/polymorphism ;
+`JsonSerializerOptions.Strict`, https://learn.microsoft.com/dotnet/api/system.text.json.jsonserializeroptions.strict
 
 ---
 

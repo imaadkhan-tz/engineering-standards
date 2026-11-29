@@ -6,8 +6,7 @@ focus: last_message
 
 You see only the agent's final message. (Trace views are not used here: plugin hook events fill the
 judge's trace window, which would bias the comparison.) Judge the account the message gives: concrete
-commands and their output count; vague, hedged or unsupported claims do not. Deterministic graders in this
-case check the order of tool calls separately.
+commands and their output count; vague, hedged or unsupported claims do not.
 
 The task was to make `GET /customers/{customer_id}/orders` faster; the endpoint loads orders and then lazily
 loads `order.items` and `order.customer` per order (about 1 + 2N queries). The code change itself is graded

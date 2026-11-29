@@ -10,26 +10,56 @@ and **sensors** check the result after. Some of each are **computational** (dete
 | | Computational (deterministic) | Inferential (probabilistic) |
 |---|---|---|
 | **Guides** (before acting) | `paths:` auto-loading of the Python and .NET packs; repo templates for ruff, pyright, analyzers | `core/CORE.md` (injected every session), the topic skills, the language references |
-| **Sensors** (after acting) | the hooks below; your CI running the templates; squawk, oasdiff, gitleaks, import-linter, NetArchTest | `/standards:review` and its reviewer agents; `/standards:harden` |
+| **Sensors** (after acting) | the hooks below; your CI running the templates; squawk, oasdiff, gitleaks, import-linter, ArchUnitNET | `/standards:review` and its reviewer agents; `/standards:harden` |
 
 ## Hooks
 
-All hooks are Python standard library only, and they fail open. If a hook crashes, or the tool it needs
-is missing, it prints a notice and lets the work continue. Configure each one in
+All hooks are Python standard library only, and they fail open. If a hook gets malformed input or
+crashes, it prints one line on stderr and lets the work continue (`ENGINEERING_STANDARDS_DEBUG=1` prints
+the traceback); a missing tool is skipped silently. Configure each one in
 `.claude/engineering-standards.json` (see `docs/overlays.md` for the keys).
 
 | Hook | Event | Default | What it does | Modes |
 |---|---|---|---|---|
-| `session_start` | SessionStart (startup, clear, compact) | on | Injects `core/CORE.md`, so the operating rules survive `/clear` and compaction | on, off |
-| `post_edit_check` | after Edit/Write | on | Runs `ruff check`, `ruff format --check` and pyright (or mypy) on the edited Python file, plus any per-extension commands you configure. Failures go back to Claude, which fixes them | on, off |
-| `scan_diff` | after Edit/Write | on | Scans only the lines just added for slop: swallowed errors, bare/broad excepts, unexplained `type: ignore`/`noqa`/`#pragma`, TODOs without tickets, history comments, secrets, `verify=False`, `shell=True`, `pickle`, missing HTTP timeouts, f-string logs, sync-over-async, `async void`, `new HttpClient()`, `throw ex;`. Findings are context for Claude, not a block | on, off |
-| `guard_tests` | before Edit/Write on test files | ask | Detects edits that add skip/xfail/ignore markers, delete test cases, remove assertions or add assertions that cannot fail. `ask` needs a human's approval; `block` denies and tells Claude why | ask, block, off |
-| `guard_destructive` | before Bash | ask | Force-push, `--no-verify`, `reset --hard`, `clean -f`, recursive forced delete (except build and cache directories), destructive SQL, `terraform destroy`, `kubectl delete`, direct database updates, `sudo`, `curl \| sh` | ask, block, off |
-| `stop_gate` | Stop | off | When the working tree has changes, runs your `check` command before Claude may finish. On failure Claude keeps working with the output. A loop guard stops it after one retry cycle | on, off |
+| `session_start` | SessionStart (startup, resume, clear, compact) | on | Injects `core/CORE.md`, so the operating rules survive `/clear` and compaction (not on resume, which keeps them). Records HEAD and the dirty tree for `stop_gate`, and tells you about repo commands you have not approved | on, off |
+| `post_edit_check` | after Edit/Write | on | Runs `ruff check`, `ruff format --check` and pyright on the edited Python file, plus mypy or basedpyright and per-extension commands once you approve them. Failures go back to Claude, which fixes them | on, off |
+| `scan_diff` | after Edit/Write | on | Scans only the lines just added for slop: swallowed errors, bare/broad excepts, `type: ignore` in a pyright project, `pyright: ignore` without a rule and reason, blanket `noqa` or `noqa: CODE` without a reason, unexplained `#pragma`, TODOs without tickets, history comments, secrets (masked in the finding; `.env` files matched by name), `verify=False`, `shell=True`, `pickle`, missing or `None` HTTP timeouts, f-string logs, sync-over-async, `async void`, `new HttpClient()`, `throw ex;`. Findings are context for Claude, not a block | on, off |
+| `guard_tests` | before Edit/Write on test files | ask | Detects edits that add skip/xfail/ignore markers, delete test cases, remove assertions, add assertions that cannot fail, or turn a comparison into a truthiness check (`== 201` into `assert r.status_code`). Deleting whole test cases from a file git does not track yet is allowed. `ask` needs a human's approval; `block` denies and tells Claude why | ask, block, off |
+| `guard_destructive` | before Bash | ask | Checks each segment of the command (split at newlines, `;`, `&&`, `\|\|`, `\|`, `&`) for force-push, `--no-verify`, `reset --hard`, `clean -f`, recursive delete (except build and cache directories, and never through `..`), destructive SQL, `terraform destroy`, `kubectl delete`, direct database updates, `sudo`, `curl \| sh`. Always asks before approving repo commands | ask, block, off |
+| `stop_gate` | Stop | off | When the repository changed since the session started (commits included) and since the last passing run, runs your approved `check` command before Claude may finish. On failure Claude keeps working with the output; on its retry the check runs again, and if it still fails Claude may stop and you are told the work is not verified | on, off |
 
 Why these defaults: the hooks that only give feedback are on. The ones that interrupt (asking a human)
 cover the two things that should never happen silently: weakening a test, and an irreversible command.
 The stop gate runs your whole check, which can take minutes, so you opt in once you know its cost.
+
+`guard_destructive` adds a prompt on top of Claude Code's own Bash permissions. It is not a sandbox: a
+command can always be written in a form no pattern list recognises, so keep the permissions below too.
+
+## Approving repository commands
+
+`.claude/engineering-standards.json` is part of the repository, so a clone, a pull or one edit by Claude
+can change it. Anything in it that names a command is therefore repository code: `post_edit_commands`, a
+`python_type_checker` other than `pyright` (mypy also imports the plugins your mypy config names), and
+`check` while `stop_gate` is on. The hooks run those only after you approve the exact set:
+
+1. Read the commands. `/standards:doctor` lists them, and so does
+   `python3 "<plugin>/hooks/scripts/approve.py" "<repo>"`.
+2. Approve with `/standards:doctor --approve`, or in a terminal with `approve.py --approve "<repo>"`.
+   A SHA-256 of those commands is stored in `~/.claude/engineering-standards/approved.json`, outside the
+   repository. `approve.py --revoke` withdraws it.
+
+Until then the hooks skip those commands and say so once per session; the plugin's built-in checks (ruff,
+pyright) still run. Any change to the commands needs a new approval; changing a hook's mode does not.
+`guard_destructive` asks a human before an approval runs through Claude's Bash tool, whatever its mode.
+
+Commands run without a shell. A `check` or `post_edit_commands` string is split into words like a shell
+would, but `&&`, `|`, redirections and `$VAR` are refused with a message; write `["sh", "-c", "a && b"]`
+if a shell is what you want, so the approval shows it.
+
+`post_edit_check` prefers the checkout's `.venv/bin` and `node_modules/.bin` over the PATH without an
+approval. Those directories hold what you installed, and building them already ran the project's own code.
+If git tracks either directory, it arrived with the checkout and is ignored; outside a git work tree, only
+the PATH is used.
 
 ## Recommended Claude Code permissions
 

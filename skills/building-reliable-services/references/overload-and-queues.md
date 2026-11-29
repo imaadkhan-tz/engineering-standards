@@ -1,6 +1,6 @@
 # Overload, queues, breakers and the outbox
 
-Last verified: 2026-11-28.
+Last verified: 2026-11-29.
 
 ## Contents
 - Why overload is metastable
@@ -104,18 +104,29 @@ Brokers redeliver on consumer crash, ack timeout and rebalance. Exactly-once del
 offer; exactly-once *effect* is achieved by idempotent consumers.
 
 **Producer side: the outbox.**
-1. In the same database transaction as the state change, insert a row into `outbox(id, topic, key, payload,
-   created_at, published_at NULL)`.
-2. A relay (a polling worker using `SELECT ... FOR UPDATE SKIP LOCKED LIMIT n`, or CDC such as Debezium) publishes
-   unpublished rows and sets `published_at`.
-3. The relay can publish a row twice (crash after publish, before update). That is fine because consumers are
+1. In the same database transaction as the state change, insert a row into `outbox(id, key, topic, payload,
+   headers, created_at, attempts, last_error, published_at NULL)`. `key` is the aggregate id; `headers` carries
+   the message id and trace context (OBS-2).
+2. A relay publishes unpublished rows in three steps, none of which holds a transaction across the network:
+   read a batch (`WHERE published_at IS NULL ORDER BY id LIMIT n`) and commit; publish in that order and wait for
+   the broker's acks; mark the batch with `published_at = now()` in a second short transaction (DATA-6). CDC
+   (Debezium on the WAL) is the alternative relay when you already run it.
+3. The relay can publish a row twice (crash after publish, before the mark). That is fine because consumers are
    idempotent.
-4. Purge published rows after a retention period (REL-11).
-5. Ordering: publish in `id` order per key, and use the aggregate id as the broker partition key if consumers
-   need per-entity order. Global order is not available; don't design for it.
+4. Ordering: run one active relay per partition of keys, and use the key as the broker partition key. A
+   session-level `pg_try_advisory_lock(<partition>)` decides which relay process is active; the others wait
+   to take over. Several relays sharing rows through `FOR UPDATE SKIP LOCKED` break per-key order: relay B
+   publishes row 11 for a key while relay A still holds row 1. Use `SKIP LOCKED` only when consumers don't need
+   order. A failover between relays can still reorder or repeat a few messages, so consumers that need
+   per-entity order also carry a per-entity version and ignore anything older than what they have applied.
+   Global order is not available; don't design for it.
+5. A row that keeps failing blocks its partition, because skipping it would reorder its key. Count `attempts`,
+   keep `last_error`, back off, and alert on the age of the oldest unpublished row. After a set number of
+   attempts, move it to a parked table and alert; that breaks order for that key, which is the choice you make
+   explicitly.
+6. Purge published rows after a retention period (REL-11).
 
-The schema, index and migration for the outbox table belong to `evolving-schemas`; keep the transaction short
-and never call the broker inside it (DATA-6).
+The schema, index and migration for the outbox table belong to `evolving-schemas`.
 
 **Consumer side: idempotency.**
 - Record the message id (or a business key) in a `processed_messages` table with a unique constraint, in the

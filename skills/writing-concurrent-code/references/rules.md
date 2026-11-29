@@ -197,16 +197,26 @@ async def worker() -> None:
             await handle(msg)
         except asyncio.CancelledError:
             log.warning("cancelled, continuing")
-
-# Good: a deadline per message; cleanup in finally; cancellation propagates.
+```
+<!-- snippet: conc-5-worker -->
+```python
+# Good: a deadline per message; a slow or failing message is released, not fatal; cancellation propagates.
 async def worker() -> None:
     while True:
-        msg = await source.receive()
+        msg = await source.receive()                 # idle wait for work; the client's heartbeat bounds it
         try:
             async with asyncio.timeout(MESSAGE_DEADLINE_S):
-                await handle(msg)
+                await handle(msg)                    # acks on success
+        except TimeoutError:
+            log.warning("message.timed_out", message_id=msg.id)
+        except Exception:
+            log.exception("message.failed", message_id=msg.id)   # this message's boundary (ERR-7)
         finally:
-            await msg.release_if_unacked()
+            # Nack whatever is unacked so the broker redelivers or dead-letters it. Bounded, so a dead
+            # broker can't hang shutdown; suppressed, so it never replaces a CancelledError on its way out.
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(RELEASE_DEADLINE_S):
+                    await msg.release_if_unacked()
 ```
 ```csharp
 // Bad: token accepted and dropped (CA2016); EF and HttpClient run to completion after the client left.
@@ -216,7 +226,9 @@ public async Task<Order> GetAsync(Guid id, CancellationToken ct) => await _db.Or
 public async Task<Order> GetAsync(Guid id, CancellationToken ct) => await _db.Orders.FirstAsync(o => o.Id == id, ct);
 ```
 Python: use `asyncio.timeout()` (3.11+), not a `timeout` parameter on your own async functions (`ASYNC109`).
-If you catch `CancelledError` to clean up, re-raise it (ERR-8). Shield (`asyncio.shield`) only a step that must
+`asyncio.timeout` raises `TimeoutError` into the code that awaited, so a loop that owns many items catches it
+per item; a deadline that escapes the loop kills the worker on the first slow message. If you catch
+`CancelledError` to clean up, re-raise it (ERR-8). Shield (`asyncio.shield`) only a step that must
 complete, and give it its own timeout. .NET: every async method takes a `CancellationToken` as its last
 parameter and passes it to every call that accepts one; link it with a timeout using
 `CancellationTokenSource.CreateLinkedTokenSource(ct)` plus `CancelAfter`, and dispose the source.

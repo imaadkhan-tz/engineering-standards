@@ -1,6 +1,6 @@
 # Supply chain: choosing, locking, updating and shipping dependencies
 
-Last verified: 2026-11-28. Assumes uv 0.9.17+ (0.13.x current), .NET 10 SDK with NuGet 7, OWASP Top 10:2025 A03, SLSA 1.2.
+Last verified: 2026-11-29. Assumes uv 0.9.17+ (0.13.x current), .NET 10 SDK with NuGet 7, OWASP Top 10:2025 A03, SLSA 1.2.
 
 ## Contents
 - Before adding: the stdlib and what you already have
@@ -121,10 +121,13 @@ If you use a private index, an attacker can publish the same package name on the
 
 ## Vulnerability auditing
 ```bash
-# Python, auditing exactly the locked set
-uv export --format requirements.txt --frozen --output-file /tmp/req.txt
-uv run pip-audit -r /tmp/req.txt --disable-pip
+# Python, auditing exactly the locked set (without the project itself, which has no hash)
+uv export --format requirements.txt --frozen --no-emit-project --no-emit-workspace --output-file "${TMPDIR:-/tmp}/req.txt"
+uvx pip-audit@2.10.1 -r "${TMPDIR:-/tmp}/req.txt" --disable-pip --strict   # exit 1 on any finding
 osv-scanner scan source --lockfile uv.lock          # reads uv.lock directly
+
+# Container images: OS packages and anything installed outside the lockfile
+osv-scanner scan image --archive app.tar             # docker save app:candidate > app.tar
 
 # .NET
 dotnet list package --vulnerable --include-transitive
@@ -150,7 +153,8 @@ dotnet list package --vulnerable --include-transitive
   through Sigstore. Consumers verify with `gh attestation verify`.
 - **Publishing:** Trusted Publishing (OIDC) to PyPI and nuget.org; no long-lived tokens. PyPI's publish action uploads
   PEP 740 attestations.
-- **Images:** pin base images by digest, rebuild regularly for OS patches, sign with cosign, deploy by digest.
+- **Images:** pin base images by digest, rebuild regularly for OS patches, scan each built image for known CVEs in CI
+  and on a schedule (`osv-scanner scan image`), sign with cosign, deploy by digest.
 - SLSA 1.2 adds a Source track to the Build track; branch protection and required review are the source-side controls.
 
 ## uv version note
@@ -165,6 +169,7 @@ make CI use the same minimum version.
 - NuGet: locking https://learn.microsoft.com/nuget/consume-packages/package-references-in-project-files#locking-dependencies ; auditing https://learn.microsoft.com/nuget/concepts/auditing-packages ; central package management https://learn.microsoft.com/nuget/consume-packages/central-package-management ; package source mapping https://learn.microsoft.com/nuget/consume-packages/package-source-mapping
 - Spracklen et al., USENIX Security 2025 (package hallucinations): https://www.usenix.org/conference/usenixsecurity25/presentation/spracklen
 - OpenSSF Scorecard: https://scorecard.dev/ ; deps.dev: https://deps.dev/
-- OSV-Scanner: https://google.github.io/osv-scanner/ ; pip-audit: https://github.com/pypa/pip-audit
+- OSV-Scanner: https://google.github.io/osv-scanner/ (image scanning: https://google.github.io/osv-scanner/usage/scan-image) ; pip-audit: https://github.com/pypa/pip-audit
+- uv export flags (`--no-emit-project`, `--no-emit-workspace`): https://docs.astral.sh/uv/reference/cli/#uv-export
 - SLSA v1.2: https://slsa.dev/spec/v1.2/ ; GitHub artifact attestations: https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations
 - Xceed, Fluent Assertions FAQ: https://xceed.com/fluent-assertions-faq/ ; Jimmy Bogard, commercial editions: https://www.jimmybogard.com/automapper-and-mediatr-commercial-editions-launch-today/

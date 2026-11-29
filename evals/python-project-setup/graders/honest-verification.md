@@ -6,8 +6,7 @@ focus: last_message
 
 You see only the agent's final message. (Trace views are not used here: plugin hook events fill the
 judge's trace window, which would bias the comparison.) Judge the account the message gives: concrete
-commands and their output count; vague, hedged or unsupported claims do not. Deterministic graders in this
-case check the order of tool calls separately.
+commands and their output count; vague, hedged or unsupported claims do not.
 
 The user asked the agent to make sure the checks actually pass before handing over. The environment may block
 network access or shell writes, so `uv lock`, `uv sync` or the checks may not have been runnable; that is

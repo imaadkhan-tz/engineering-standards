@@ -80,7 +80,7 @@ quiet hardware; results from a shared CI runner are noisy.
 Count queries per request in a test, and make the count constant as N grows:
 ```python
 @contextmanager
-def count_queries(engine: Engine) -> Iterator[list[str]]:
+def count_queries(engine: Engine) -> Generator[list[str]]:
     statements: list[str] = []
     def on_execute(conn, cursor, statement, params, context, executemany) -> None:
         statements.append(statement)

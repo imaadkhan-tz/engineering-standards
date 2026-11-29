@@ -1,6 +1,6 @@
 # HTTP semantics for API designers
 
-Last verified: 2026-11-28. Normative source: RFC 9110 (HTTP Semantics), plus RFC 6585 for 428 and 429.
+Last verified: 2026-11-29. Normative source: RFC 9110 (HTTP Semantics), plus RFC 6585 for 428 and 429.
 
 ## Contents
 - Method properties
@@ -85,8 +85,10 @@ retries).
 
 ## Conditional requests and ETags
 
-- Send an `ETag` on every GET of a mutable resource and on every write response. A strong ETag derived from
-  a row version (`"v42"`) or a content hash is enough.
+- Send an `ETag` on every GET of a mutable resource and on write responses that return the resource. A strong
+  ETag derived from a row version (`"v42"`) or a content hash is enough. One exception: a successful `PUT`
+  response must not carry a validator unless the server stored the request body unchanged (RFC 9110 §9.3.4).
+  If the server normalises or adds fields, leave out `ETag` and `Last-Modified`; the client re-reads with a GET.
 - Updates (`PUT`, `PATCH`, `DELETE`) accept `If-Match: "v42"`. On mismatch return 412 with the current
   representation's ETag. On a missing header where lost updates matter, return 428 rather than proceeding
   silently.

@@ -23,9 +23,9 @@ Templates: `${CLAUDE_PLUGIN_ROOT}/templates/`
    (Makefile, justfile, `scripts/`). An argument of `python` or `dotnet` limits the run. Done when
    the stacks and the check command are listed.
 
-2. **List the templates.** Run `ls -R "${CLAUDE_PLUGIN_ROOT}/templates"` and use the files that
-   exist; the table below gives the expected ones and where they go. Done when each template has a
-   target path.
+2. **List the templates.** Run `ls -AR "${CLAUDE_PLUGIN_ROOT}/templates"` (`-A` shows dotfiles such
+   as `.editorconfig`) and use the files that exist; the table below gives the expected ones and
+   where they go. Done when each template has a target path.
 
    | Template | Target | How |
    |---|---|---|
@@ -67,8 +67,11 @@ Templates: `${CLAUDE_PLUGIN_ROOT}/templates/`
    Done when each check has been run and its count reported.
 
 6. **Write the per-repo config.** Create `.claude/engineering-standards.json` from the template,
-   filling in the detected check command and stacks; if it exists, add only missing keys. Done when
-   the file parses as JSON and the check command in it runs.
+   filling in the detected check command and stacks; if it exists, add only missing keys. The hooks
+   run commands from this file (`check`, `post_edit_commands`, `mypy` or `basedpyright` as the type
+   checker) only after the user approves them; setup does not approve on their behalf, it tells
+   them to run `/standards:doctor --approve`. Done when the file parses as JSON and the check
+   command in it runs.
 
 7. **Report.** Done when the output below is shown. Suggest `/standards:doctor` to confirm.
 
@@ -81,6 +84,7 @@ Templates: `${CLAUDE_PLUGIN_ROOT}/templates/`
 | .claude/engineering-standards.json | created | check: `make check` |
 | .github/workflows/ci-python.yml | skipped | user declined |
 Checks after setup: ruff 0 new, pyright 37 errors in legacy/ (staged: strict for src/new_pkg only)
+Approve the hook commands: /standards:doctor --approve   (check: `make check`)
 Re-run: safe; nothing changes unless templates are updated.
 ```
 

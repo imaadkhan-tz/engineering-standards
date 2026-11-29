@@ -312,19 +312,28 @@ boring traffic.
 **Bad / good:**
 ```text
 Bad:  TraceIdRatioBased(0.01) in every service, and the error-rate panel built from traces.
-Good: ParentBased(TraceIdRatioBased(0.1)) in services, plus a collector tail-sampling policy that keeps
-      100% of traces with an error status or duration above the route's SLO threshold.
+Bad:  ParentBased(TraceIdRatioBased(0.1)) in services plus a tail sampler that "keeps every error":
+      the tail sampler only sees the 10% the SDK kept, so 90% of error traces are already gone.
+Good: The SDK default, ParentBased(AlwaysOn), exporting every span to a collector tier. Its tail-sampling
+      policies keep 100% of traces with an ERROR status or a duration above the route's SLO threshold,
+      and a probabilistic 10% of the rest.
       Error-rate and latency SLIs come from unsampled metrics (histograms), not from traces.
 ```
-Logs follow the same rule: if you sample INFO events, never sample WARNING and above, and keep the wide
-event for every failed request.
+Head sampling decides before the outcome is known, so every trace the SDK drops is lost to the tail
+sampler too. Tail sampling holds spans in memory until it decides, and all spans of a trace must reach
+the same collector instance: route by trace ID (the collector's `loadbalancing` exporter) in front of
+the tail-sampling tier. If shipping every span is too expensive, head-sample only high-volume,
+low-value routes (health checks, static assets) and accept that their errors live only in metrics and
+logs. Logs follow the same rule: if you sample INFO events, never sample WARNING and above, and keep the
+wide event for every failed request.
 
 **Enforced by:** review of the collector and SDK configuration.
 
 **Doesn't apply when:** volume is low enough to keep everything. Then keep everything.
 
-**Source:** OpenTelemetry, "Sampling", https://opentelemetry.io/docs/concepts/sampling/ ; OpenTelemetry
-Collector tail sampling processor,
+**Source:** OpenTelemetry, "Sampling" ("you cannot ensure that all traces with an error within them
+are sampled with head sampling alone"), https://opentelemetry.io/docs/concepts/sampling/ ; OpenTelemetry
+Collector tail sampling processor (all spans of a trace must reach the same instance),
 https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor
 
 ---
@@ -348,6 +357,7 @@ await client.post("/v1/documents", json={"title": CANARY, "ssn": CANARY},
 
 **Doesn't apply when:** no logs leave the process (rare), or no sensitive data enters the service at all.
 
-**Source:** practice observed in production engineering teams; aligns with OWASP Logging Cheat Sheet
-guidance to verify logging does not record excluded data,
-https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html
+**Source:** House policy — redaction rules cover only the fields someone listed, so the pipeline needs
+an end-to-end test. OWASP Logging Cheat Sheet, "Data to exclude" (what must never be recorded) and
+"Verification" (include logging in application and security testing; "ensure the logging is working
+correctly and as specified"), https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html

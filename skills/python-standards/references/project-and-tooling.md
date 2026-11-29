@@ -92,8 +92,10 @@ the `stop_gate` hook when enabled.
 **Doesn't apply when:** a slow suite (end-to-end, load) needs its own job. Keep it a separate named
 target (`make e2e`) and keep `check` as the merge gate.
 
-**Source:** derived from field experience across production repositories; GitHub Actions security
-hardening for the workflow itself, https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions
+**Source:** House policy — when CI and the local gate are separate scripts they drift, and "green
+locally" stops predicting "green in CI". Fowler, "Continuous Integration" (Automate the Build: anyone
+can "issue a single command" from a clean checkout; every commit is verified in a reference
+environment), https://martinfowler.com/articles/continuousIntegration.html
 
 ---
 

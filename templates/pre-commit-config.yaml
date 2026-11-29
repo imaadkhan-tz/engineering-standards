@@ -1,18 +1,22 @@
 # Same checks locally as in CI and in the agent's post-edit hook, so humans and agents get
-# identical feedback. Revs verified 2026-11-28; update with `pre-commit autoupdate` on a schedule.
+# identical feedback. Revs are frozen to commit SHAs with the tag in the trailing comment: a tag
+# can be moved, which is why DEP-4 pins Actions the same way. SHAs verified 2026-11-29 with
+# `git ls-remote`. Update with `pre-commit autoupdate --freeze` on a schedule, or let Renovate
+# bump them.
 repos:
+  # Keep this ruff version in step with the one in uv.lock.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6  # keep in step with the ruff version in uv.lock
+    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
     hooks:
       - id: ruff-check
         args: [--fix]
       - id: ruff-format
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.24.2
+    rev: d5c275d6b2140fcb59bc3f58b8dd5350f5b19df6  # frozen: v8.24.2
     hooks:
       - id: gitleaks
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
     hooks:
       - id: check-merge-conflict
       - id: check-added-large-files

@@ -216,16 +216,23 @@ return [EventOut.model_validate(r) for r in rows]
 
 # Good: keyset pagination for APIs (API-5) ...
 stmt = select(Event).where(Event.id > after).order_by(Event.id).limit(min(limit, 500))
-# ... and server-side streaming for exports.
-async def export_events() -> AsyncIterator[bytes]:
-    result = await session.stream_scalars(select(Event).execution_options(yield_per=1_000))
-    async for event in result:
-        yield EventOut.model_validate(event).model_dump_json().encode() + b"\n"
+# ... and server-side streaming for exports, on a session the generator owns.
+async def export_events(sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[bytes]:
+    async with sessions() as session:
+        result = await session.stream_scalars(select(Event).execution_options(yield_per=1_000))
+        async for event in result:
+            yield EventOut.model_validate(event).model_dump_json().encode() + b"\n"
 ```
 ```csharp
 // Good: IAsyncEnumerable streams rows without buffering the whole set.
 app.MapGet("/export", (AppDbContext db) => db.Events.AsNoTracking().OrderBy(e => e.Id).AsAsyncEnumerable());
 ```
+Streaming trades memory for a held connection: the cursor keeps one pooled connection and one transaction (with
+its snapshot) open for as long as the client takes to download, so a slow client pins a pool slot and holds back
+vacuum. Open the session inside the generator, because a request-scoped session is closed before a streaming body
+runs. For slow clients or very large exports, read keyset pages, each in its own short transaction, or write the
+file to object storage and return a link (API-6).
+
 Bound in-memory structures: `cachetools.TTLCache(maxsize=..., ttl=...)` instead of a dict; `functools.lru_cache`
 only on module-level functions with a `maxsize`.
 

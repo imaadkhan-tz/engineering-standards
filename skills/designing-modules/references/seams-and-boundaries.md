@@ -1,6 +1,6 @@
 # Seams and boundaries
 
-Last verified: 2026-11-28. Assumes Python 3.12+, import-linter 2.x (contract types checked against the
+Last verified: 2026-11-29. Assumes Python 3.12+, import-linter 2.x (contract types checked against the
 v2.17 docs), .NET 10, ArchUnitNET 0.13.5.
 
 ## Contents
@@ -170,13 +170,31 @@ def test_every_table_is_tenant_scoped() -> None:
         if table.name not in GLOBAL_TABLES and "tenant_id" not in table.columns
     ]
     assert missing == [], f"tables without tenant_id: {missing}"
+```
+<!-- snippet: des-8-tenant-events-walk -->
+```python
+import importlib
+import pkgutil
+
+
+def all_subclasses(cls: type) -> set[type]:
+    """Every subclass at any depth; __subclasses__() returns direct children only."""
+    found: set[type] = set()
+    for sub in cls.__subclasses__():
+        found |= {sub} | all_subclasses(sub)
+    return found
 
 
 def test_every_integration_event_carries_tenant() -> None:
+    import shop.events
     from shop.events import IntegrationEvent
 
-    offenders = [cls.__name__ for cls in IntegrationEvent.__subclasses__()
-                 if "tenant_id" not in cls.model_fields]
+    # A class exists for __subclasses__() only once its module is imported, so import the whole package.
+    for mod in pkgutil.walk_packages(shop.events.__path__, prefix="shop.events."):
+        importlib.import_module(mod.name)
+    events = all_subclasses(IntegrationEvent)
+    assert events, "no IntegrationEvent subclasses found; the test would pass vacuously"
+    offenders = sorted(cls.__qualname__ for cls in events if "tenant_id" not in cls.model_fields)
     assert offenders == [], f"events without tenant_id: {offenders}"
 ```
 

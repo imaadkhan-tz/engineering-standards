@@ -1,6 +1,6 @@
 # Security rules: full entries
 
-Last verified: 2026-11-28. Assumes Python 3.12+, Pydantic 2.x, SQLAlchemy 2.x, .NET 10, OWASP Top 10:2025,
+Last verified: 2026-11-29. Assumes Python 3.12+, Pydantic 2.x, SQLAlchemy 2.x, .NET 10, OWASP Top 10:2025,
 OWASP API Security Top 10 2023, ASVS 5.0, OWASP Top 10 for LLM Applications 2025, OWASP Agentic Top 10 2026.
 
 ## Contents
@@ -17,6 +17,7 @@ OWASP API Security Top 10 2023, ASVS 5.0, OWASP Top 10 for LLM Applications 2025
 - SEC-11 CORS
 - SEC-12 Errors and security logging
 - SEC-13 Threat modelling
+- SEC-14 Browser sessions: cookies, CSRF, session renewal, PKCE
 
 ---
 
@@ -97,8 +98,9 @@ class UserOut(BaseModel):
 // Good: a request record, mapped field by field; a response record.
 public sealed record UpdateProfileRequest([MaxLength(80)] string? DisplayName, string? Locale);
 ```
-Bound the request body at the server too (`MaxRequestBodySize` in Kestrel, the proxy's limit for Uvicorn), and cap
-decompressed size for uploads and archives.
+System.Text.Json ignores unknown properties and accepts `null` for non-nullable members by default; configure it to
+reject both (`dotnet-standards`, NET-23). Bound the request body at the server too (`MaxRequestBodySize` in Kestrel,
+the proxy's limit for Uvicorn), and cap decompressed size for uploads and archives.
 
 **Enforced by:** review; `security-reviewer` agent; a test that sends an unknown privileged field and expects 422.
 
@@ -159,12 +161,12 @@ fails to DNS names that resolve to private addresses, to rebinding, to IPv4-mapp
 ```python
 resp = httpx.get(body.url, follow_redirects=True)          # Bad
 
-resp = safe_fetch(body.url, allowed_schemes={"https"},     # Good: see ssrf.md
-                  max_bytes=5_000_000, timeout=5.0)
+data = await safe_fetch(body.url, max_bytes=5_000_000, deadline=10.0)   # Good: https on 443 only; see ssrf.md
 ```
 Default: route all user-URL fetches through an egress proxy that enforces the policy (for example Stripe's Smokescreen),
-so every service gets it for free. In-process: resolve, reject private, loopback, link-local, unique-local and metadata
-ranges, connect to the checked IP, and re-check on each redirect. Full code in [ssrf.md](ssrf.md).
+so every service gets it for free. In-process: allow-list scheme and port, resolve, reject private, loopback,
+link-local, unique-local and metadata ranges (including IPv6 forms that embed them), connect to the checked IP,
+re-check on each redirect, and bound DNS, connect and body with one deadline. Full code in [ssrf.md](ssrf.md).
 
 **Enforced by:** tests for each blocked range and a redirect to one; `security-reviewer` agent; ruff `S310` flags
 `urllib.request.urlopen` on dynamic URLs.
@@ -343,16 +345,21 @@ Best Current Practices", https://www.rfc-editor.org/rfc/rfc8725 ; PyJWT API, htt
 
 ### SEC-10 · MUST · Use vetted high-level crypto: AEAD, a CSPRNG, constant-time comparison, keys of at least 32 bytes
 **Why:** Hand-assembled crypto fails in ways tests don't catch: AES-CBC without a MAC (padding oracles), reused nonces,
-`random` for tokens (predictable), `==` on HMACs (timing leak), short HMAC keys. Generated code reaches for all of these.
+`random` for tokens (predictable), `==` on HMACs (timing leak), short HMAC keys, and TLS certificate verification
+turned off to get past an error, which lets anyone on the path read and change the traffic. Generated code reaches for
+all of these.
 
 **Bad / good:**
 ```python
 token = "".join(random.choices(string.ascii_letters, k=20))     # Bad: predictable
 if sig == expected: ...                                          # Bad: timing leak
+httpx.get(url, verify=False)                                     # Bad: no TLS certificate verification
 
 token = secrets.token_urlsafe(32)                                # Good: 256 bits from the OS CSPRNG
 if not hmac.compare_digest(sig, expected): raise InvalidSignature()
-aead = AESGCM(key); ct = aead.encrypt(nonce := os.urandom(12), data, aad)   # cryptography; never reuse a nonce
+nonce = os.urandom(12)                                           # cryptography's AESGCM; never reuse a nonce
+blob = nonce + AESGCM(key).encrypt(nonce, data, aad)             # store the nonce with the ciphertext
+httpx.get(url, verify=ssl.create_default_context(cafile=ca_path)) # trust a private CA; keep verification on
 ```
 ```csharp
 var token = RandomNumberGenerator.GetBytes(32);
@@ -361,8 +368,9 @@ if (!CryptographicOperations.FixedTimeEquals(sig, expected)) throw new InvalidSi
 HMAC keys: at least 32 bytes of random data for HMAC-SHA256 (RFC 2104 discourages keys shorter than the hash output).
 Prefer a library's higher-level construct (Fernet, a KMS envelope-encryption API) over raw primitives.
 
-**Enforced by:** ruff `S311` (non-crypto random), `S324` (weak hashes), `S413` (pycrypto); .NET `CA5394` (insecure
-randomness), `CA5350`/`CA5351` (weak/broken algorithms), `CA5401` (non-default IV); review for `==` on secrets.
+**Enforced by:** ruff `S311` (non-crypto random), `S324` (weak hashes), `S413` (pycrypto), `S501` (TLS verification
+off); .NET `CA5394` (insecure randomness), `CA5350`/`CA5351` (weak/broken algorithms), `CA5401` (non-default IV),
+`CA5359` (certificate validation disabled); `scan_diff` hook; review for `==` on secrets.
 
 **Doesn't apply when:** randomness for non-security uses (sampling, jitter, test data). `random` is fine there; say so in a comment.
 
@@ -410,6 +418,10 @@ and source IP, no secrets or tokens; alerts on spikes in denials.
 Leak detection that works: seed smoke tests and evals with a unique canary string in content and credentials fields,
 and run a scheduled search of all service logs that fails on any hit. It catches the debug log line nobody reviewed.
 
+The other half of A10:2025 is what the error does, not what it says: an exception in an authorization check, token
+validation or policy lookup must deny, and a failure halfway through a change must roll back what it already did
+(`handling-errors`, ERR-6 and ERR-10).
+
 **Enforced by:** `scan_diff` hook (likely secrets in log calls); a canary log search; `instrumenting-code` (OBS-6).
 
 **Doesn't apply when:** local development, where detailed errors are fine behind an environment check that can't be
@@ -435,3 +447,69 @@ we do a good job), walks each trust boundary with STRIDE, and lists the resultin
 
 **Source:** OWASP Top 10:2025 A06; Threat Modeling Manifesto, https://www.threatmodelingmanifesto.org/ ; OWASP Threat
 Modeling Cheat Sheet, https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html
+
+---
+
+### SEC-14 · MUST · Protect browser sessions: hardened cookies, a CSRF check on cookie-authenticated writes, a new session at login, and the code flow with PKCE
+**Why:** The browser attaches your cookies to every request to your site, including requests another site triggers,
+so a cookie-authenticated `POST` with no CSRF check can be forged from any page the user visits. A session cookie
+without `HttpOnly` is readable by any injected script, and without `Secure` it crosses plain HTTP. A session id that
+survives login lets an attacker who planted it beforehand share the logged-in session (fixation). Tokens kept in
+`localStorage` or `sessionStorage` are readable by every script on the origin. For OAuth, RFC 9700 requires PKCE for
+public clients and deprecates the implicit and password grants.
+
+**Bad / good:**
+```python
+response.set_cookie("session", sid)        # Bad: script-readable, no Secure, the same id as before login
+
+# Good: a fresh id at login, a hardened cookie, and a CSRF check on every cookie-authenticated write.
+sid = await sessions.rotate(old=request.cookies.get("__Host-session"), user_id=user.id)   # revoke old, issue new
+response.set_cookie("__Host-session", sid, httponly=True, secure=True, samesite="lax", path="/")
+
+async def require_csrf(request: Request, session: Session = Depends(current_session)) -> None:
+    if request.method in {"GET", "HEAD", "OPTIONS"}:
+        return
+    sent = request.headers.get("X-CSRF-Token", "")
+    if not hmac.compare_digest(sent.encode(), session.csrf_token.encode()):  # random per session, kept server-side
+        raise HTTPException(status_code=403)
+```
+```csharp
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
+{
+    o.Cookie.Name = "__Host-session";
+    o.Cookie.HttpOnly = true;
+    o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+    o.Cookie.SameSite = SameSiteMode.Lax;
+});
+builder.Services.AddAntiforgery(o => o.HeaderName = "X-CSRF-TOKEN");
+
+// UseAntiforgery() rejects a bad token only on endpoints that bind a form; JSON endpoints check it themselves.
+var api = app.MapGroup("/api").RequireAuthorization();
+api.AddEndpointFilter(async (ctx, next) =>
+    await ctx.HttpContext.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(ctx.HttpContext)
+        ? await next(ctx)
+        : TypedResults.Problem(statusCode: StatusCodes.Status403Forbidden));
+```
+- `SameSite=Lax` is defence in depth, not the CSRF control: sibling subdomains are same-site, and it does nothing for
+  state changes on `GET`. Keep state changes off `GET`. Rejecting unsafe methods that arrive with
+  `Sec-Fetch-Site: cross-site` (falling back to an `Origin` check) is a cheap second layer.
+- The `__Host-` prefix makes the browser refuse the cookie unless it is `Secure`, has `Path=/` and no `Domain`, so a
+  sibling subdomain can't plant or overwrite it.
+- ASP.NET Core cookie authentication issues a new ticket at `SignInAsync`; don't carry `ISession` state across a login.
+- Single-page apps: prefer a backend-for-frontend that holds the OAuth tokens server-side and gives the browser only the
+  session cookie. Where a browser or mobile app is itself the OAuth client, use the authorization code flow with PKCE
+  (`S256`), never the implicit grant, and rotate refresh tokens on use.
+
+**Enforced by:** tests: a cookie-authenticated `POST` without the CSRF token gets 403; `Set-Cookie` carries `HttpOnly`,
+`Secure` and `SameSite`; the session id differs before and after login; review for tokens in web storage.
+
+**Doesn't apply when:** the API authenticates only with a bearer token in the `Authorization` header and never reads a
+cookie. Browsers don't attach that header on their own, so CSRF doesn't apply; XSS still does.
+
+**Source:** OWASP Cross-Site Request Forgery Prevention Cheat Sheet,
+https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html ; OWASP Session
+Management Cheat Sheet (cookie attributes, renewing the session id after login, no tokens in web storage),
+https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html ; RFC 9700, OAuth 2.0 Security Best Current Practice (§2.1.1 PKCE, §2.1.2 implicit grant, §2.4 password grant),
+https://www.rfc-editor.org/rfc/rfc9700 ; RFC 7636 (PKCE), https://www.rfc-editor.org/rfc/rfc7636 ; ASP.NET Core
+antiforgery, https://learn.microsoft.com/aspnet/core/security/anti-request-forgery ; MDN, cookie prefixes,
+https://developer.mozilla.org/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes

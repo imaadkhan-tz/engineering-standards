@@ -55,6 +55,9 @@ internal static class SolutionMap
     public static readonly Type[] GlobalEntities = [];
 
     public const string TenantIdProperty = nameof(ITenantOwned.TenantId);
+
+    /// <summary>Name of the tenant query filter (EF Core 10 named filters: HasQueryFilter("Tenant", ...)).</summary>
+    public const string TenantFilterName = "Tenant";
     public static readonly Type IntegrationEventMarker = typeof(IIntegrationEvent);
 
     /// <summary>
@@ -139,10 +142,14 @@ public sealed class TenancyTests
     [Fact]
     public void Every_tenant_scoped_entity_has_a_tenant_query_filter()
     {
+        // This proves the filter is declared, not that it restricts rows: the two-tenant behavioural
+        // test (NET-15) proves that. Filters live on the root of an inheritance hierarchy only, so
+        // derived entity types are skipped; they inherit the root's filter.
         var missing = Entities
+            .Where(e => e.BaseType is null)
             .Where(e => e.FindProperty(SolutionMap.TenantIdProperty) is not null)
             .Where(e => !e.GetDeclaredQueryFilters().Any(f =>
-                f.Expression is not null && f.Expression.ToString().Contains(SolutionMap.TenantIdProperty, StringComparison.Ordinal)))
+                f.Key == SolutionMap.TenantFilterName && f.Expression is not null))
             .Select(e => e.ClrType.Name)
             .ToList();
 

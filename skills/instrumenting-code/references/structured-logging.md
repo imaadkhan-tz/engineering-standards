@@ -1,6 +1,6 @@
 # Structured logging: setup, redaction, wide events
 
-Last verified: 2026-11-28. Assumes Python 3.12+, structlog 26.x, OpenTelemetry Python 1.3x, .NET 10,
+Last verified: 2026-11-29. Assumes Python 3.12+, structlog 26.x, OpenTelemetry Python 1.3x, .NET 10,
 Microsoft.Extensions.Telemetry and Microsoft.Extensions.Compliance.Redaction.
 
 ## Contents
@@ -19,8 +19,10 @@ Default to structlog, rendering JSON in production and a console renderer locall
 through the same processors so third-party library logs come out in the same format. If the codebase already
 has a working setup, use it; never add a second one.
 
+<!-- snippet: structlog-setup -->
 ```python
 import logging
+
 import structlog
 from opentelemetry import trace
 
@@ -31,8 +33,8 @@ def add_trace_context(_: object, __: str, event_dict: structlog.typing.EventDict
         event_dict["span_id"] = format(ctx.span_id, "016x")
     return event_dict
 
-# structlog's ready-made dict_tracebacks includes every frame's local variables, which puts request
-# bodies, tokens and passwords into the log after redaction has already run. Turn locals off.
+# structlog's ready-made dict_tracebacks renders every frame's local variables as repr strings, which
+# carry request bodies, tokens and passwords that key-based redaction cannot see into. Turn locals off.
 _json_tracebacks = structlog.processors.ExceptionRenderer(
     structlog.tracebacks.ExceptionDictTransformer(show_locals=False)
 )
@@ -43,19 +45,24 @@ def configure_logging(*, json: bool, level: int = logging.INFO) -> None:
         structlog.stdlib.add_log_level,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         add_trace_context,
-        redact_sensitive,                            # below; before rendering, after all fields exist
+    ]
+    # Exceptions are rendered into the event first, then redaction runs last, over every field.
+    # Both chains need this tail: foreign_pre_chain is all that stdlib records (uvicorn, SQLAlchemy,
+    # httpx) go through, and without a traceback renderer their stack is lost.
+    tail: list[structlog.typing.Processor] = [
+        _json_tracebacks if json else structlog.dev.set_exc_info,
+        redact_sensitive,                            # below
     ]
     renderer = structlog.processors.JSONRenderer() if json else structlog.dev.ConsoleRenderer()
     structlog.configure(
-        processors=[structlog.stdlib.filter_by_level, *shared,
-                    _json_tracebacks if json else structlog.dev.set_exc_info,
+        processors=[structlog.stdlib.filter_by_level, *shared, *tail,
                     structlog.stdlib.ProcessorFormatter.wrap_for_formatter],
         logger_factory=structlog.stdlib.LoggerFactory(),
         wrapper_class=structlog.stdlib.BoundLogger,
         cache_logger_on_first_use=True,
     )
     handler = logging.StreamHandler()
-    handler.setFormatter(structlog.stdlib.ProcessorFormatter(foreign_pre_chain=shared, processors=[
+    handler.setFormatter(structlog.stdlib.ProcessorFormatter(foreign_pre_chain=[*shared, *tail], processors=[
         structlog.stdlib.ProcessorFormatter.remove_processors_meta, renderer]))
     root = logging.getLogger()
     root.handlers[:] = [handler]
@@ -76,6 +83,7 @@ ruff `G` rules clean.
 Redact by key, recursively, before rendering. Keep the list central and extend it rather than trusting
 call sites.
 
+<!-- snippet: structlog-redaction -->
 ```python
 _SENSITIVE = frozenset({
     "password", "passwd", "secret", "token", "access_token", "refresh_token", "id_token",
@@ -93,15 +101,25 @@ def _scrub(value: object) -> object:
 def redact_sensitive(_: object, __: str, event_dict: structlog.typing.EventDict) -> structlog.typing.EventDict:
     return {k: ("[REDACTED]" if k.lower() in _SENSITIVE else _scrub(v)) for k, v in event_dict.items()}
 ```
-Key-based redaction catches mistakes; it does not make it safe to log whole objects. Log identifiers and
-metadata on purpose (OBS-6). Test it: log an event containing `token="canary"` and assert the rendered line
-doesn't contain `canary`.
+Key-based redaction catches mistakes; it does not make it safe to log whole objects, and it cannot scrub
+free text such as an exception message. Log identifiers and metadata on purpose (OBS-6). Test it: log an
+event containing `token="canary"` and assert the rendered line doesn't contain `canary`.
 
 For Pydantic models that hold secrets, type them as `SecretStr`, which prints as `**********`.
 
 ## Python: the wide event middleware
 
+<!-- snippet: wide-event-middleware -->
 ```python
+import asyncio
+import logging
+import time
+
+import structlog
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+log = structlog.get_logger()
+
 class WideEventMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -124,6 +142,9 @@ class WideEventMiddleware:
         error_type: str | None = None
         try:
             await self.app(scope, receive, send_wrapper)
+        except asyncio.CancelledError:
+            status, error_type = 499, "CancelledError"    # shutdown or an abandoned request, not a 500
+            raise
         except Exception as exc:
             error_type = type(exc).__qualname__
             raise
@@ -183,12 +204,15 @@ erase secrets outright. Packages: `Microsoft.Extensions.Compliance.Redaction` (r
 - Log the stack once, at the handling boundary: `log.exception(...)` inside `except` (ruff `TRY400`, `LOG004`
   warns when called outside a handler), `_logger.LogError(ex, ...)` in .NET.
 - Exception messages from HTTP clients and ORMs can contain URLs with query strings and SQL with literals.
-  Treat them as possibly sensitive; the redaction pipeline should cover the rendered traceback too.
+  Treat them as possibly sensitive. Redaction runs after the traceback is rendered, but key-based redaction
+  cannot see inside a message string, so keep secrets out of messages at the source (no tokens in query
+  strings; SQLAlchemy `create_engine(..., hide_parameters=True)` keeps bound values out of its errors) and
+  let the canary scan (OBS-11) prove it.
 - Record `error.type` (exception class) as a field; never use the message as a metric label.
 - Never render frame locals in production tracebacks. structlog's `dict_tracebacks` and rich's
   `show_locals=True` include them by default or by option, and locals hold the request body, the token and
-  the password; they are rendered after the redaction processor has run. Error reporters have the same
-  switch (check your SDK's local-variable capture setting).
+  the password, rendered as `repr` strings that key-based redaction cannot scrub. Error reporters have the
+  same switch (check your SDK's local-variable capture setting).
 
 ## Field naming
 

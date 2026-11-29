@@ -71,7 +71,11 @@ the collector or backend can enforce per-metric series limits.
 
 ## Python and .NET instruments
 
+<!-- snippet: metrics-job-outcome -->
 ```python
+import asyncio
+import time
+
 from opentelemetry import metrics
 
 meter = metrics.get_meter("orders")
@@ -79,16 +83,24 @@ jobs_processed = meter.create_counter("app.jobs.processed", unit="{job}")
 job_duration = meter.create_histogram("app.job.duration", unit="s")
 queue_depth = meter.create_up_down_counter("app.queue.depth", unit="{job}")
 
-start = time.perf_counter()
-try:
-    await process(job)
-    outcome = "ok"
-except AppError as exc:
-    outcome = exc.code                      # a closed set, not the message
-    raise
-finally:
-    job_duration.record(time.perf_counter() - start, {"app.job.type": job.type, "outcome": outcome})
+async def run_job(job: Job) -> None:
+    start = time.perf_counter()
+    outcome = "error"                       # set before try: any other exception keeps it
+    try:
+        await process(job)
+        outcome = "ok"
+    except AppError as exc:
+        outcome = exc.code                  # a closed set, not the message
+        raise
+    except asyncio.CancelledError:
+        outcome = "cancelled"               # shutdown or a timeout, not a failure; re-raised (ERR-8)
+        raise
+    finally:
+        job_duration.record(time.perf_counter() - start, {"app.job.type": job.type, "outcome": outcome})
 ```
+Assign `outcome` before the `try`. Assigned only inside it, an exception the handlers don't name
+(including `CancelledError`, which is not an `Exception`) reaches `finally` with `outcome` unbound, and
+the `UnboundLocalError` replaces the real exception.
 ```csharp
 public sealed class JobMetrics
 {

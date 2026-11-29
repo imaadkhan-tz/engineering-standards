@@ -1,6 +1,6 @@
 # Python CI: the same `make check` the agent and developers run locally.
 # Actions are pinned to full commit SHAs (tags can be moved; see the tj-actions incident, March 2025).
-# SHAs verified 2026-11-28. Let Dependabot or Renovate bump them.
+# SHAs verified 2026-11-28; pip-audit 2.10.1 checked 2026-11-29. Let Dependabot or Renovate bump them.
 name: ci-python
 
 on:
@@ -30,5 +30,10 @@ jobs:
         run: uv sync --locked --all-groups
       - name: Lint, format, types, tests
         run: uv run make check
-      - name: Audit dependencies
-        run: uvx pip-audit --strict
+      # Audit the lockfile. A bare `uvx pip-audit` audits its own tool environment and misses everything
+      # in .venv. The project itself is left out of the export because it has no hash.
+      - name: Audit locked dependencies
+        run: |
+          uv export --frozen --all-groups --no-emit-project --no-emit-workspace \
+            --format requirements.txt -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit@2.10.1 -r "$RUNNER_TEMP/requirements.txt" --disable-pip --strict

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Report on this plugin's setup in the current repository. Read-only.
+"""Report on this plugin's setup in the current repository.
 
-Run by /standards:doctor, or directly: python3 hooks/scripts/doctor.py [repo-path]
+Run by /standards:doctor, or directly: python3 hooks/scripts/doctor.py [--approve] [repo-path]
+Read-only, except that --approve records the user's approval of the commands the repository's
+config asks the hooks to run (outside the repository; see approve.py).
 """
 
 from __future__ import annotations
@@ -13,9 +15,22 @@ import sys
 from pathlib import Path
 from typing import List, Tuple
 
-from _common import PLUGIN_ROOT, ConfigError, find_config, load_config
+from _common import (
+    APPROVE_SCRIPT,
+    PLUGIN_ROOT,
+    ConfigError,
+    approval,
+    approve_hint,
+    command_argv,
+    describe_commands,
+    find_config,
+    load_config,
+)
 
 Check = Tuple[str, str, str]  # (status, item, detail) where status is ok | warn | fail
+
+STEERING_WARN_LINES = 60
+STEERING_FAIL_LINES = 100
 
 
 def plugin_checks() -> List[Check]:
@@ -74,8 +89,21 @@ def repo_checks(repo: Path) -> List[Check]:
         try:
             config = load_config(repo)
             results.append(("ok", "config", str(config_path)))
-            if config.get("hooks", {}).get("stop_gate") == "on" and not config.get("check"):
-                results.append(("fail", "config", "stop_gate is on but 'check' is not set"))
+            if config.get("hooks", {}).get("stop_gate") == "on":
+                if not config.get("check"):
+                    results.append(("fail", "config", "stop_gate is on but 'check' is not set"))
+                else:
+                    _, problem = command_argv(config["check"])
+                    if problem:
+                        results.append(("fail", "check", problem))
+            _, surface, approved = approval(repo, config)
+            for line in describe_commands(surface):
+                if approved:
+                    results.append(("ok", "approved command", line))
+                else:
+                    results.append(("warn", "unapproved command", f"{line}: not run until you approve it"))
+            if surface and not approved:
+                results.append(("warn", "approval", f"review the commands above, then run {approve_hint(config_path)}"))
         except ConfigError as err:
             results.append(("fail", "config", str(err)))
     steering = [p for p in (repo / "CLAUDE.md", repo / ".claude" / "CLAUDE.md", repo / "AGENTS.md",
@@ -83,15 +111,19 @@ def repo_checks(repo: Path) -> List[Check]:
     real = {p.resolve() for p in steering}
     for path in steering:
         lines = len(path.read_text(encoding="utf-8", errors="replace").splitlines())
-        status = "ok" if lines <= 150 else "warn"
-        results.append((status, path.relative_to(repo).as_posix(), f"{lines} lines" + ("" if status == "ok" else ": run /standards:audit-claude-md")))
+        status = "ok" if lines <= STEERING_WARN_LINES else "warn" if lines <= STEERING_FAIL_LINES else "fail"
+        detail = f"{lines} lines (warn over {STEERING_WARN_LINES}, fail over {STEERING_FAIL_LINES})"
+        results.append((status, path.relative_to(repo).as_posix(), detail + ("" if status == "ok" else ": run /standards:audit-claude-md")))
     if len(real) > 1:
         results.append(("warn", "steering files", f"{len(real)} separate files; keep one and make the others one-line pointers"))
     return results
 
 
 def main() -> int:
-    repo = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path.cwd()
+    args = sys.argv[1:]
+    if "--approve" in args:
+        return subprocess.run([sys.executable, str(APPROVE_SCRIPT), *args], check=False).returncode
+    repo = Path(args[0]).resolve() if args else Path.cwd()
     sections = (("Plugin", plugin_checks()), ("Tools", tool_checks()), (f"Repository {repo}", repo_checks(repo)))
     worst = "ok"
     for title, checks in sections:

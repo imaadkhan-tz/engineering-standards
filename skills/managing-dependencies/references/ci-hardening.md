@@ -1,6 +1,6 @@
 # CI hardening for GitHub Actions
 
-Last verified: 2026-11-28. zizmor audit names from the zizmor docs.
+Last verified: 2026-11-29. zizmor audit names from the zizmor docs.
 
 ## Contents
 - What went wrong in March 2025
@@ -116,8 +116,8 @@ jobs:
       - run: uv run pyright
       - run: uv run pytest
       - run: |
-          uv export --format requirements.txt --frozen --output-file "$RUNNER_TEMP/req.txt"
-          uv run pip-audit -r "$RUNNER_TEMP/req.txt" --disable-pip
+          uv export --format requirements.txt --frozen --no-emit-project --no-emit-workspace --output-file "$RUNNER_TEMP/req.txt"
+          uvx pip-audit@2.10.1 -r "$RUNNER_TEMP/req.txt" --disable-pip --strict
 ```
 Replace `<sha>` with the real commit SHA of the release you reviewed; never commit the placeholder.
 

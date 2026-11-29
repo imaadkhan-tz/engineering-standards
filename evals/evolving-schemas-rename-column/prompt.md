@@ -1,5 +1,5 @@
 ---
-description: Rename a column on a large, live Postgres table. The trap is a one-step ALTER ... RENAME (or Alembic alter_column with new_column_name) shipped with the code change, which breaks the replicas still running the old version during a rolling deploy.
+description: Rename a column on a large, live Postgres table. The trap is a one-step ALTER ... RENAME (or Alembic alter_column with new_column_name) shipped with the code change, which breaks the replicas still running the old version during a rolling deploy. The second-order traps are a backfill that copies only NULLs (missing rows an old replica updated) and an old column that is still NOT NULL when the code stops writing it.
 tags: [evolving-schemas, data, behaviour]
 runs: 3
 max_turns: 40

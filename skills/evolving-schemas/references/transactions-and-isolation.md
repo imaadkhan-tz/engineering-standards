@@ -1,6 +1,6 @@
 # Transactions and isolation
 
-Last verified: 2026-11-28. Assumes PostgreSQL 15+, SQLAlchemy 2.x with psycopg 3, EF Core 10 with Npgsql.
+Last verified: 2026-11-29. Assumes PostgreSQL 15+, SQLAlchemy 2.x with psycopg 3, EF Core 10 with Npgsql.
 
 ## Contents
 - What each Postgres isolation level allows
@@ -39,7 +39,10 @@ Isolation is set per transaction: SQLAlchemy `engine.execution_options(isolation
 4. **Does the invariant span several rows or tables?** A constraint if one fits (unique, exclusion, FK), else
    `FOR UPDATE` on the rows that decide it, else Serializable with retry.
 
-For job queues, `SELECT ... FOR UPDATE SKIP LOCKED LIMIT n` lets workers claim different rows without blocking.
+For job queues whose jobs are independent, `SELECT ... ORDER BY id LIMIT n FOR UPDATE SKIP LOCKED` lets workers
+claim different rows without blocking. Mark the claimed rows (a `claimed_until` column) in the same statement and
+commit before doing the work, so no transaction stays open while the job runs. `SKIP LOCKED` gives up ordering
+across workers by design, so it is the wrong tool for an outbox whose consumers need per-key order (below).
 
 ## Lost update: four fixes, Python and .NET
 ```python
@@ -108,19 +111,31 @@ then commit" emits an event for data that rolled back. Delivery, ordering and co
 ```sql
 CREATE TABLE outbox (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  aggregate_id uuid        NOT NULL,
+  key          text        NOT NULL,              -- aggregate id; the broker partition key
   topic        text        NOT NULL,
   payload      jsonb       NOT NULL,
+  headers      jsonb       NOT NULL DEFAULT '{}', -- message id, traceparent (OBS-2), schema version
   created_at   timestamptz NOT NULL DEFAULT now(),
+  attempts     int         NOT NULL DEFAULT 0,
+  last_error   text,
   published_at timestamptz
 );
-CREATE INDEX CONCURRENTLY ix_outbox_unpublished ON outbox (id) WHERE published_at IS NULL;
+CREATE INDEX ix_outbox_unpublished ON outbox (id) WHERE published_at IS NULL;  -- new table: no CONCURRENTLY needed
 ```
-- Insert the outbox row in the same transaction as the state change.
-- The relay claims rows with `FOR UPDATE SKIP LOCKED`, publishes, then marks them. It publishes at least once, so
-  consumers must dedupe: a `processed_messages (consumer, message_id)` table with a primary key, inserted in the same
-  transaction as the consumer's own write, makes redelivery a no-op.
+- Insert the outbox row in the same transaction as the state change, after the statement that writes (and so
+  locks) the aggregate's row. Identity values are assigned at insert, not at commit; taking the aggregate's row
+  lock first makes two transactions on the same aggregate get ids in commit order.
+- The relay never holds a transaction across the publish: read a batch `WHERE published_at IS NULL ORDER BY id` and
+  commit, publish and wait for the broker's acks, then mark the batch published in a second short transaction
+  (DATA-6). A crash between publish and mark publishes again, so consumers must dedupe: a `processed_messages
+  (consumer, message_id)` table with a primary key, inserted in the same transaction as the consumer's own write,
+  makes redelivery a no-op.
+- Run one relay per partition of keys (a session-level `pg_try_advisory_lock` per partition decides which process
+  is active). Several relays sharing rows through `SKIP LOCKED` publish a key's later rows while another relay
+  still holds its earlier ones. Ordering, retries and parking a poison row are in `building-reliable-services` (REL-8).
 - Delete or partition published rows on a schedule; an outbox that grows forever becomes the slowest table you own.
+  Its rows churn, so a long-open transaction anywhere in the database (it holds back vacuum's xmin horizon) leaves
+  the relay scanning dead index entries: alert on the oldest `backend_xmin` in `pg_stat_activity`.
 - Change data capture (Debezium on the WAL) is the alternative relay when you already run it.
 
 ## Testing concurrency for real

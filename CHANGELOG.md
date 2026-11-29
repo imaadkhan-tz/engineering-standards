@@ -3,6 +3,46 @@
 All notable changes to this plugin. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-11-29
+
+Fixes from three external reviews, each finding checked against the code and reproduced where possible.
+
+### Security
+- Commands from a repository's `.claude/engineering-standards.json` (`check`, `post_edit_commands`, a
+  non-default type checker) run only after the user approves that exact config with
+  `/standards:doctor --approve`. Approvals live outside the repository. No hook uses a shell any more.
+- `guard_destructive` splits compound commands (newlines, pipes, `&&`, `;`), rejects `..` in safe-delete
+  targets, and catches quoted or schema-qualified `DELETE`, `sudo` on any line and `rm -r`/`-Rf`.
+- `guard_tests` flags assertions weakened from a comparison to a truthiness check.
+- `scan_diff` masks secrets in its messages, scans `.env` files, recommends `pyright: ignore[rule]`
+  and flags `noqa` without a reason and `timeout=None`.
+
+### Fixed
+- Column rename recipe: the old column is made nullable before the app stops writing it, the backfill
+  copies divergent rows, and the trigger compares against `OLD`. Verified on PostgreSQL 16.
+- `/standards:review`, `/standards:harden` and every reviewer agent include untracked files and review
+  a PR in a worktree at its head commit, not the local tree.
+- CI dependency audit (template and DEP-7 recipes) audits the exported lockfile with a pinned pip-audit.
+- `stop_gate` re-runs the check on retry and compares against the state at session start, so a commit
+  no longer skips it.
+- Idempotency (lease fencing, stored headers, byte-exact replay), outbox ordering and transaction
+  scope, SSRF deadline and IPv4-embedded IPv6 addresses, graceful shutdown budgets, OpenTelemetry
+  sampling, structlog tracebacks, CONC-5 worker, metrics outcome, SingleFlight cancellation, PY-19
+  env validation, Hypothesis CI database, .NET background-service exception filter, and about 40
+  smaller example and version-fact corrections (bcrypt 5, JWT `nbf`, devirtualization, ETag, PEP 686).
+- Eval graders require the exact skill, drop stale "user-only command" and tool-order text, and reject
+  xfail and deprecated pydantic config.
+
+### Added
+- `make snippets`: anchored code examples in the references are executed by tests (118 tests).
+- Validator checks: non-empty linked sources (or an explicit house-policy label), Bad / good entries,
+  real verification dates, snippet anchors with tests, existing rule IDs and current ranges, grader
+  consistency, template drift (`.editorconfig` diagnostics, import-linter modules) and banned phrases.
+- New rules: DATA-13 read-your-writes and replica routing, DATA-14 deletes reach every copy,
+  SEC-14 browser sessions (cookies, CSRF, PKCE), NET-23 System.Text.Json strictness.
+- Eval cases: `handling-errors-digest-prefs`; `harden-reports-not-fixes` replaces
+  `harden-drops-passing-tests` (passing probes may now be kept as regression tests).
+
 ## [0.1.0] - 2026-11-28
 
 ### Added

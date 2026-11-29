@@ -16,10 +16,10 @@ tenant filter, an unlisted global entity, an event without a public `TenantId`, 
 
 ### NET-21 · SHOULD · Encode layer and bounded-context boundaries as architecture tests that run in CI
 **Why:** A boundary written in a wiki is crossed the first time someone needs a type from the other side,
-and agents cross it without reading the wiki at all. Teams that put the invariants in tests (every entity
-has a tenant filter, every integration event carries the tenant id, the domain references no
-infrastructure, namespaces match assemblies) kept them; teams that wrote them down did not. DES-8 states
-the principle; this is the .NET mechanism.
+and agents cross it without reading the wiki at all. An invariant in a test (every entity has a tenant
+filter, every integration event carries the tenant id, the domain references no infrastructure,
+namespaces match assemblies) fails the build on the day it is broken; one in a wiki is found broken
+months later. DES-8 states the principle; this is the .NET mechanism.
 
 **Bad / good:**
 ```csharp
@@ -51,7 +51,6 @@ tenancy tests if it is multi-tenant.
 - Some checks are clearer as plain reflection or EF model inspection than as an ArchUnit rule; the
   starter uses each where it reads best.
 
-ArchUnitNET reads IL, so build in Debug for these tests (Release inlining can hide dependencies).
 `using ArchUnitNET.Loader` brings a `Type` that clashes with `System.Type`; the starter qualifies
 `ArchLoader` instead of importing the namespace.
 
@@ -61,10 +60,15 @@ ArchUnitNET reads IL, so build in Debug for these tests (Release inlining can hi
 | `Domain_references_no_infrastructure_packages` | The domain compiles without EF Core, ASP.NET Core, database drivers or cloud SDKs. | `Assembly.GetReferencedAssemblies()`; compiled references list only assemblies actually used. |
 | `Domain_does_not_depend_on_infrastructure_or_api_types` | Dependencies point inward. | ArchUnitNET `NotDependOnAny`. |
 | `Bounded_contexts_use_each_other_only_through_contracts` | A context sees another only through its `.Contracts` namespace. | ArchUnitNET, one theory case per ordered pair of contexts. |
-| `Every_tenant_scoped_entity_has_a_tenant_query_filter` | No tenant-owned table can be queried without the tenant predicate (NET-15). | EF model: entities with a `TenantId` property must have a declared query filter that references it. Building the model opens no connection. |
+| `Every_tenant_scoped_entity_has_a_tenant_query_filter` | Every entity with a tenant column has a query filter that mentions `TenantId` (NET-15). This proves the filter exists, not that it restricts rows: the two-tenant behavioural test in NET-15 proves that. | EF model: entities with a `TenantId` property must have a declared query filter that references it. Building the model opens no connection. |
 | `Every_entity_is_tenant_scoped_or_explicitly_global` | Fails closed: a new entity without a tenant column must be added to an allow-list on purpose. | EF model plus `SolutionMap.GlobalEntities`. |
 | `Every_integration_event_carries_the_tenant_id` | Consumers can scope work to a tenant. | Reflection for a public `TenantId` property. An explicit interface implementation satisfies the compiler but is not serialized by System.Text.Json, so the tenant id would never reach the consumer. |
 | `Namespaces_match_assembly_names` | Code lives where its assembly says. | Reflection, skipping compiler- and source-generator-emitted types. |
+
+When adapting the tenancy check, match the filter by its EF Core 10 name (`f.Key == "Tenant"`), so a soft-delete
+filter that happens to mention `TenantId` can't satisfy it. In an inheritance hierarchy EF accepts a
+filter only on the root type and throws for a derived one, and `GetDeclaredQueryFilters()` on a derived type is
+empty, so check root types only (`e.BaseType is null`); derived types inherit the root's filter.
 
 All solution-specific names live in one `SolutionMap` class at the top of the file. `CreateDbContextForModel`
 must construct the context the way production does; if the context is pooled (no scoped constructor

@@ -1,6 +1,6 @@
 # Health checks, shutdown, rollouts and flags
 
-Last verified: 2026-11-28. Assumes Kubernetes-style orchestration, FastAPI on uvicorn, ASP.NET Core 10.
+Last verified: 2026-11-29. Assumes Kubernetes-style orchestration, FastAPI on uvicorn, ASP.NET Core 10.
 
 ## Contents
 - Probes: what each one means
@@ -33,20 +33,24 @@ What happens on a Kubernetes pod termination, and what the process must do:
 
 1. The pod is marked terminating. Endpoint removal and the preStop hook start at the same time; load balancers
    and kube-proxy take a few seconds to stop routing.
-2. **preStop:** sleep a few seconds (5 is common) so routing stops before the server stops accepting.
+2. **preStop:** the process fails readiness (for load balancers that poll it rather than watch endpoints) and
+   stops taking new queue messages, then waits a few seconds (5 is common) so routing stops before the server
+   stops accepting. An `httpGet` preStop hook pointed at an internal endpoint does all three (REL-13).
 3. **SIGTERM** arrives after preStop. The process:
-   - fails readiness (belt and braces for load balancers that poll it),
-   - stops accepting new connections and new queue messages,
-   - lets in-flight requests and the current message finish, bounded by a drain timeout,
+   - stops accepting new connections,
+   - lets in-flight requests and the current message finish, bounded by drain timeouts,
    - cancels whatever is left, flushes telemetry, closes pools, exits 0.
 4. At `terminationGracePeriodSeconds` (default 30) after termination begins, SIGKILL. The preStop time counts
-   against this. Drain timeout + preStop + margin must fit inside it.
+   against this. preStop + every drain timeout + margin must fit inside it: with the default 30 s, preStop 5 s +
+   HTTP drain 10 s + consumer drain 10 s + 5 s margin (REL-13).
 
 Python specifics:
 - uvicorn handles SIGTERM: stops accepting, waits for in-flight requests. Bound the wait with
-  `--timeout-graceful-shutdown`. Lifespan shutdown code runs after that.
-- Long-running tasks you own (consumers, schedulers) watch a stop event or are cancelled from the lifespan's
-  `finally` block, with an `asyncio.timeout` around the wait (CONC-5).
+  `--timeout-graceful-shutdown`. Lifespan shutdown code runs after that, so a readiness flag set there is never
+  served and a consumer stopped there pulled messages for the whole HTTP drain. Do both in the preStop hook.
+- Long-running tasks you own (consumers, schedulers) watch a stop event, and the lifespan's `finally` waits for
+  them under an `asyncio.timeout`. Catch the `TimeoutError` and still close clients and pools in an inner
+  `finally`; an escaped `TimeoutError` skips the cleanup and fails the lifespan (CONC-5).
 - Never run a service as a shell-form `CMD` that leaves `sh` as PID 1: signals don't reach Python. Use exec form
   (`CMD ["uvicorn", ...]`) or a minimal init.
 - In a plain asyncio worker, install handlers with `loop.add_signal_handler(signal.SIGTERM, stop.set)`.
@@ -59,23 +63,31 @@ Python specifics:
 - Kestrel stops accepting and drains connections during host shutdown.
 
 ```csharp
-public sealed class OrderConsumer(IServiceScopeFactory scopes, IMessageSource source, ILogger<OrderConsumer> log) : BackgroundService
+public sealed class OrderConsumer(IServiceScopeFactory scopes, IMessageSource source) : BackgroundService
 {
+    private static readonly TimeSpan HandleBudget = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan AckBudget = TimeSpan.FromSeconds(2);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await foreach (var msg in source.ReadAllAsync(stoppingToken))
+        await foreach (var msg in source.ReadAllAsync(stoppingToken))   // shutdown stops new messages here
         {
             await using var scope = scopes.CreateAsyncScope();          // fresh DbContext per message
             var handler = scope.ServiceProvider.GetRequiredService<OrderHandler>();
-            await handler.HandleAsync(msg, CancellationToken.None);    // finish the in-flight message
-            await msg.AckAsync(stoppingToken);
+            // Not stoppingToken: shutdown must not abort the in-flight message halfway, or cancel its ack.
+            using (var handleCts = new CancellationTokenSource(HandleBudget))
+                await handler.HandleAsync(msg, handleCts.Token);
+            using var ackCts = new CancellationTokenSource(AckBudget);
+            await msg.AckAsync(ackCts.Token);
         }
     }
 }
 ```
-Here the in-flight message deliberately runs with `CancellationToken.None` so a shutdown doesn't abort it
-halfway; it must still have its own timeout. Choose per workload which side of that trade you want, and say so
-in a comment.
+The in-flight message runs on its own budget instead of `stoppingToken`, so a shutdown doesn't abort it halfway.
+The ack gets its own short budget too: once shutdown starts, `stoppingToken` is already cancelled, so an ack
+passed that token throws and the finished message is redelivered. Keep `HandleBudget + AckBudget` under
+`HostOptions.ShutdownTimeout`. If a workload prefers to abandon the message at shutdown and rely on redelivery,
+pass `stoppingToken` to the handler and say so in a comment.
 
 ## Two-phase changes for rollback safety
 

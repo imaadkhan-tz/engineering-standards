@@ -1,6 +1,6 @@
 # Dependency and supply-chain rules: full entries
 
-Last verified: 2026-11-28. Assumes uv 0.9.17+ (relative `exclude-newer`), .NET 10 SDK (NuGet 7), GitHub Actions,
+Last verified: 2026-11-29. Assumes uv 0.9.17+ (relative `exclude-newer`), .NET 10 SDK (NuGet 7), GitHub Actions,
 OWASP Top 10:2025 A03, SLSA 1.2.
 
 ## Contents
@@ -179,7 +179,7 @@ build or change behaviour between two runs of the same commit, and a compromised
 ```toml
 # Good: PEP 735 dependency groups, resolved into uv.lock with everything else.
 [dependency-groups]
-dev = ["pytest>=8.3", "ruff>=0.17", "pyright>=1.1.400", "pip-audit>=2.10"]
+dev = ["pytest>=8.3", "ruff>=0.17", "pyright>=1.1.400"]
 ```
 ```bash
 uv sync --locked              # installs the dev group by default
@@ -190,7 +190,9 @@ uv sync --locked --no-dev     # production images
 
 **Enforced by:** review of CI files; `post_edit_check` hook uses the project's locked tools.
 
-**Doesn't apply when:** one-off local commands (`uvx` for a tool you run once), never in CI or committed scripts.
+**Doesn't apply when:** one-off local commands (`uvx` for a tool you run once). A standalone tool that never imports
+your code, such as pip-audit or zizmor, may run in CI as `uvx tool@X.Y.Z` with an exact version; a bare `uvx tool` stays
+out of CI and committed scripts.
 
 **Source:** PEP 735, https://peps.python.org/pep-0735/ ; uv docs, "Managing dependencies" (dependency groups),
 https://docs.astral.sh/uv/concepts/projects/dependencies/ ; .NET local tools,
@@ -233,9 +235,12 @@ incident or a customer's scanner.
 
 **Bad / good:**
 ```yaml
-# Python: audit exactly what uv.lock pins.
-- run: uv export --format requirements.txt --frozen --output-file /tmp/req.txt
-- run: uv run pip-audit -r /tmp/req.txt --disable-pip --strict   # pip-audit locked in the dev group (DEP-5)
+# Python: audit exactly what uv.lock pins. Leave the project itself out: `-e .` has no hash, and with
+# --disable-pip that fails every run of a packaged project.
+- run: >-
+    uv export --format requirements.txt --frozen --no-emit-project --no-emit-workspace
+    --output-file "$RUNNER_TEMP/req.txt"
+- run: uvx pip-audit@2.10.1 -r "$RUNNER_TEMP/req.txt" --disable-pip --strict   # pinned (DEP-5)
 # or: osv-scanner scan source --lockfile uv.lock
 ```
 ```xml
@@ -246,6 +251,10 @@ incident or a customer's scanner.
   <WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>
 </PropertyGroup>
 ```
+A bare `pip-audit` with no `-r` audits whatever environment it runs in, which under `uvx` is pip-audit's own, so it
+reports "No known vulnerabilities" whatever the project pins. Prove the gate once: pin a known-vulnerable version (for
+example `requests==2.19.0`) on a branch and watch the job fail. Scan built images too (`osv-scanner scan image`): they
+carry OS packages the lockfile never lists. Record image exceptions the same way as package ones.
 Exceptions are explicit, reasoned and dated: `pip-audit --ignore-vuln GHSA-xxxx` with a comment naming why the code path
 is unreachable and when to revisit; for NuGet, `<NuGetAuditSuppress Include="https://github.com/advisories/GHSA-..." />`.
 

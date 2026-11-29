@@ -2,8 +2,10 @@
 """Repository validator: `make check`.
 
 Checks what Claude Code's own `claude plugin validate` does not: the house format for skills,
-agents and rules, link integrity, rule-ID uniqueness, eval case shape, and leaks such as
-hard-coded home paths or private terms. Standard library only.
+agents and rules (including a checkable source and a Bad / good entry), link integrity, rule-ID
+uniqueness and citations, eval case shape and grader claims, snippet anchors and their tests,
+drift between the references and the templates, and leaks such as hard-coded home paths, private
+terms or employer-origin phrases. Standard library only.
 
 Every check that iterates over a set of items fails if the set is empty: a validator that
 inspects nothing must not report success.
@@ -11,13 +13,16 @@ inspects nothing must not report success.
 
 from __future__ import annotations
 
+import configparser
 import fnmatch
+import importlib.util
 import json
 import re
 import sys
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -49,6 +54,27 @@ LINK = re.compile(r"\]\(([^)#\s]+)(#[^)]*)?\)")
 PERSONA = re.compile(r"(?i)\byou are an? (elite|expert|world[- ]class|senior|seasoned)\b")
 HOME_PATH = re.compile(r"/Users/[A-Za-z0-9_.-]+/|/home/(?!user/engineering-standards)[A-Za-z0-9_.-]+/|C:\\\\Users\\\\")
 SEMVER = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
+LAST_VERIFIED = re.compile(r"Last verified:\s*(\S+?)[.,;]?(?:\s|$)")
+# A rule entry's labels, at the start of a line outside code fences.
+ENTRY_LABEL = re.compile(r"^\*\*([A-Z][A-Za-z /']*):\*\*\s*(.*)$")
+# A source is public and checkable: a link, a named book (italic title) or a named standard.
+# Anything else must say it is house policy and why: `**Source:** House policy — <reason>`.
+SOURCE_URL = re.compile(r"https?://\S")
+SOURCE_BOOK = re.compile(r"(?<![*\w])\*(?!\*)[A-Z][^*\n]{2,}?\*(?![*\w])|(?<![_\w])_[A-Z][^_\n]{2,}?_(?![_\w])")
+SOURCE_STANDARD = re.compile(r"\b(?:RFC\s?\d+|PEP\s?\d+|OWASP|CWE-\d+|NIST|ISO(?:/IEC)?\s?\d+|ECMA-\d+|FIPS\s?\d+|IETF|W3C)\b")
+HOUSE_POLICY = re.compile(r"^House policy\s*[—–-]+\s*\S")
+NOT_APPLICABLE = re.compile(r"^n/a\b", re.IGNORECASE)
+NOT_APPLICABLE_WITH_REASON = re.compile(r"^n/a\s*[—–-]+\s*\S", re.IGNORECASE)
+EXPERIENCE_SOURCE = re.compile(r"(?i)\b(?:field|house|team|our|personal|production)\s+experience\b|\bin\s+our\s+experience\b")
+# Phrases that point at an employer's private code. They have no place in a public repository; cite a public
+# source or say "house policy". Employer and product names belong in the gitignored tools/private-terms.txt.
+BANNED_PHRASES = ("internal codebase", "internal code base", "production repositories", "field experience")
+# "DATA-1 to DATA-8", "TST-1..8", "SEC-1 – SEC-13": a claimed span of rule IDs (may wrap a line).
+RULE_RANGE = re.compile(r"\b([A-Z]{2,5})-(\d+)\s*(?:\.\.\.?|–|—|\bto\b|\bthrough\b)\s*(?:\1-)?(\d+)\b")
+RULE_ID = re.compile(r"(?<![\w-])([A-Z]{2,5})-(\d+)(?![\w-])")
+USER_ONLY = re.compile(r"(?i)\buser[- ]only\b")
+TOOL_ORDER_TEXT = re.compile(r"(?i)\btool[ _]order\b|\border of (?:the )?tool calls\b")
+SNIPPET_TEST_REF = re.compile(r"""\b(?:load|code)\(\s*["']([^"']+)["']""")
 
 
 @dataclass
@@ -195,8 +221,7 @@ def check_skills(report: Report) -> Tuple[Dict[str, Path], Dict[str, Path]]:
             check_links(report, ref, ref_text)
             if len(ref_text.splitlines()) > 100 and "Contents" not in ref_text[:3000]:
                 report.warn(ref, "over 100 lines without a Contents list")
-            if folder.endswith("-standards") and "Last verified:" not in ref_text[:600]:
-                report.error(ref, "language reference must start with 'Last verified: YYYY-MM-DD'")
+            check_last_verified(report, ref, ref_text, required=folder.endswith("-standards"))
             for match in RULE_HEADING.finditer(ref_text):
                 rule_id = match.group(1)
                 if rule_id in defined_rules:
@@ -212,15 +237,89 @@ def check_skills(report: Report) -> Tuple[Dict[str, Path], Dict[str, Path]]:
     return defined_rules, listed_rules
 
 
+def check_last_verified(report: Report, ref: Path, text: str, required: bool) -> None:
+    """`Last verified: YYYY-MM-DD` near the top must be a real date, not in the future."""
+    match = LAST_VERIFIED.search(text[:600])
+    if match is None:
+        if required:
+            report.error(ref, "language reference must start with 'Last verified: YYYY-MM-DD'")
+        return
+    try:
+        verified = date.fromisoformat(match.group(1))
+    except ValueError:
+        report.error(ref, f"'Last verified: {match.group(1)}' is not a YYYY-MM-DD date")
+        return
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", match.group(1)):
+        report.error(ref, f"'Last verified: {match.group(1)}' must be written YYYY-MM-DD")
+    elif verified > date.today():
+        report.error(ref, f"'Last verified: {verified}' is in the future")
+
+
+def rule_entry(text: str, rule_id: str) -> str:
+    """The text of one rule entry: from its heading to the next ### or ## heading."""
+    start = text.find(f"### {rule_id} ")
+    ends = [i for i in (text.find("\n### ", start + 4), text.find("\n## ", start + 4)) if i != -1]
+    return text[start : min(ends) if ends else len(text)]
+
+
+def entry_labels(entry: str) -> Dict[str, str]:
+    """Map each `**Label:**` in a rule entry to its content, up to the next label or `---`.
+
+    Labels inside code fences are ignored. A repeated label keeps its first occurrence."""
+    labels: Dict[str, str] = {}
+    current: Optional[str] = None
+    in_fence = False
+    for line in entry.splitlines()[1:]:
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        match = None if in_fence else ENTRY_LABEL.match(line)
+        if match:
+            current = match.group(1)
+            if current in labels:
+                current = None
+                continue
+            labels[current] = match.group(2)
+        elif not in_fence and line.strip() == "---":
+            current = None
+        elif current is not None:
+            labels[current] += "\n" + line
+    return {label: content.strip() for label, content in labels.items()}
+
+
+def source_problem(source: str) -> Optional[str]:
+    """Why a rule's **Source:** is not acceptable, or None."""
+    if not source:
+        return "has an empty **Source:**"
+    if HOUSE_POLICY.match(source):
+        return None
+    if NOT_APPLICABLE.match(source) or source.lower().startswith("house policy"):
+        return "**Source:** is not a source; write 'House policy — <reason>' if no public source exists"
+    if EXPERIENCE_SOURCE.search(source):
+        return ("**Source:** cites experience, which a reader cannot check; link a public source or "
+                "label it 'House policy — <reason>'")
+    if not (SOURCE_URL.search(source) or SOURCE_BOOK.search(source) or SOURCE_STANDARD.search(source)):
+        return ("**Source:** needs a link, a named book (*Title*) or a named standard (RFC, PEP, OWASP ...), "
+                "or 'House policy — <reason>'")
+    return None
+
+
 def check_rule_entries(report: Report, defined: Dict[str, Path]) -> None:
     for rule_id, path in defined.items():
-        text = path.read_text(encoding="utf-8")
-        start = text.find(f"### {rule_id} ")
-        nxt = text.find("\n### ", start + 4)
-        entry = text[start : nxt if nxt != -1 else len(text)]
-        for label in ("**Why:**", "**Enforced by:**", "**Doesn't apply when:**", "**Source:**"):
-            if label not in entry:
-                report.error(path, f"{rule_id} is missing {label}")
+        entry = rule_entry(path.read_text(encoding="utf-8"), rule_id)
+        labels = entry_labels(entry)
+        for label in ("Why", "Bad / good", "Enforced by", "Doesn't apply when", "Source"):
+            if label not in labels:
+                hint = " (use '**Bad / good:** n/a — <reason>' for a rule with no code)" if label == "Bad / good" else ""
+                report.error(path, f"{rule_id} is missing **{label}:**{hint}")
+            elif not labels[label] and label != "Source":
+                report.error(path, f"{rule_id} has an empty **{label}:**")
+        bad_good = labels.get("Bad / good", "")
+        if NOT_APPLICABLE.match(bad_good) and not NOT_APPLICABLE_WITH_REASON.match(bad_good):
+            report.error(path, f"{rule_id}: '**Bad / good:** n/a' needs a reason: 'n/a — <why there is no code>'")
+        if "Source" in labels:
+            problem = source_problem(labels["Source"])
+            if problem:
+                report.error(path, f"{rule_id} {problem}")
 
 
 def check_agents(report: Report) -> List[str]:
@@ -269,9 +368,23 @@ def check_hooks(report: Report) -> None:
 
 
 def check_evals(report: Report) -> None:
+    skills = skill_metadata()
     cases = sorted(p.parent for p in (ROOT / "evals").glob("*/prompt.md"))
     if not cases:
         report.error(ROOT / "evals", "no eval cases found")
+    tagged: Set[str] = set()
+    for case in cases:
+        try:
+            case_meta, _ = split_frontmatter((case / "prompt.md").read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        tags = (case_meta or {}).get("tags")
+        if isinstance(tags, list):
+            tagged.update(str(tag) for tag in tags)
+    for name, meta in sorted(skills.items()):
+        # docs/comparison.md promises a near-miss case for every skill the model can start on its own.
+        if str(meta.get("disable-model-invocation", "false")) != "true" and name not in tagged:
+            report.error(ROOT / "skills" / name / "SKILL.md", f"no eval case is tagged '{name}'; add one under evals/")
     for case in cases:
         prompt = case / "prompt.md"
         try:
@@ -288,6 +401,7 @@ def check_evals(report: Report) -> None:
         if not graders:
             report.error(case, "no graders")
         parsed: List[Tuple[Path, Dict[str, object]]] = []
+        bodies: Dict[Path, str] = {prompt: body}
         for grader in graders:
             try:
                 gmeta, gbody = split_frontmatter(grader.read_text(encoding="utf-8"))
@@ -296,6 +410,7 @@ def check_evals(report: Report) -> None:
                 continue
             gmeta = gmeta or {}
             parsed.append((grader, gmeta))
+            bodies[grader] = gbody
             gtype = gmeta.get("type")
             if gtype not in GRADER_TYPES:
                 report.error(grader, f"unknown grader type '{gtype}'")
@@ -306,6 +421,55 @@ def check_evals(report: Report) -> None:
                 report.error(grader, "regex grader uses an inline flag group; use the 'flags' key instead")
             check_grader_view(report, grader, gmeta)
         check_not_contains_has_witness(report, parsed)
+        check_grader_claims(report, meta or {}, parsed, bodies, skills)
+
+
+def skill_metadata() -> Dict[str, Dict[str, object]]:
+    """Frontmatter of every skill, by name (skills whose frontmatter does not parse are left out)."""
+    result: Dict[str, Dict[str, object]] = {}
+    for skill in sorted((ROOT / "skills").glob("*/SKILL.md")):
+        try:
+            meta, _ = split_frontmatter(skill.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        result[skill.parent.name] = meta or {}
+    return result
+
+
+def skills_matched(pattern: str, skill_names: List[str]) -> Optional[List[str]]:
+    """The skills whose Skill-tool input a tool_used `input_match` accepts, or None if Python can't compile it."""
+    try:
+        regex = re.compile(pattern)
+    except re.error:
+        return None
+    return [name for name in skill_names
+            if any(regex.search(json.dumps({"skill": s})) for s in (name, f"standards:{name}"))]
+
+
+def check_grader_claims(report: Report, prompt_meta: Dict[str, object], graders: List[Tuple[Path, Dict[str, object]]],
+                        bodies: Dict[Path, str], skills: Dict[str, Dict[str, object]]) -> None:
+    """Grader prose and skill checks must match what the case and the skills actually do."""
+    tags = [str(tag) for tag in prompt_meta.get("tags", [])] if isinstance(prompt_meta.get("tags"), list) else []
+    has_tool_order = any(meta.get("type") == "tool_order" for _, meta in graders)
+    for path, body in bodies.items():
+        if TOOL_ORDER_TEXT.search(body) and not has_tool_order:
+            report.error(path, "mentions a tool-order check, but the case has no tool_order grader")
+        if USER_ONLY.search(body):
+            named = set(re.findall(r"/(?:standards:)?([a-z][a-z-]+)", body)) | set(tags)
+            named = {name for name in named if name in skills}
+            if not named or any(str(skills[name].get("disable-model-invocation", "false")) != "true" for name in named):
+                report.error(path, "says a command is user-only, but the skill it names has no "
+                                   "'disable-model-invocation: true'; grade whether the skill ran instead")
+    for grader, meta in graders:
+        if meta.get("type") != "tool_used" or meta.get("tool") != "Skill" or "input_match" not in meta:
+            continue
+        matched = skills_matched(str(meta["input_match"]), sorted(skills))
+        if matched is None:
+            report.warn(grader, "could not compile input_match with Python's re; skill names not checked")
+        elif len(matched) != 1:
+            report.error(grader, f"a Skill check must accept exactly one skill; this one accepts {matched or 'none'}")
+        elif tags and matched[0] not in tags:
+            report.error(grader, f"checks skill '{matched[0]}', which is not in the case's tags {tags}")
 
 
 def check_grader_view(report: Report, grader: Path, meta: Dict[str, object]) -> None:
@@ -350,6 +514,188 @@ def check_not_contains_has_witness(report: Report, graders: List[Tuple[Path, Dic
                 report.error(grader, f"not_contains on '{path}' needs a file_exists or contains grader for that file")
 
 
+def load_snippet_helper(report: Report):
+    """Import tests/snippets/snippets.py by path (it is stdlib only), or report why not."""
+    helper = ROOT / "tests" / "snippets" / "snippets.py"
+    if not helper.is_file():
+        report.error(helper.parent, "snippets.py is missing; snippet anchors cannot be checked")
+        return None
+    spec = importlib.util.spec_from_file_location("_snippets_helper", helper)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # type: ignore[union-attr]  # spec_from_file_location on a .py path always has a loader
+    return module
+
+
+def check_snippets(report: Report) -> None:
+    """Every `<!-- snippet: id -->` anchor is well formed, unique, and executed by some tests/snippets/test_*.py."""
+    helper = load_snippet_helper(report)
+    if helper is None:
+        return
+    for md in sorted((ROOT / "skills").rglob("*.md")):
+        in_fence = False
+        for number, line in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("```"):
+                in_fence = not in_fence
+            if not in_fence and line.lstrip().startswith("<!-- snippet") and not helper.ANCHOR.match(line):
+                report.error(md, f"line {number}: malformed snippet anchor {line.strip()!r} "
+                                 "(want '<!-- snippet: lowercase-id -->' alone on the line before a fence)")
+    try:
+        snippets = helper.all_snippets()
+    except ValueError as err:
+        report.error(ROOT / "tests" / "snippets", f"snippet anchors: {err}")
+        return
+    if not snippets:
+        report.error(ROOT / "skills", "no '<!-- snippet: id -->' anchors found; `make snippets` would run nothing")
+    tests = {test: test.read_text(encoding="utf-8") for test in sorted((ROOT / "tests" / "snippets").glob("test_*.py"))}
+    for sid, (md, _lang, _code) in sorted(snippets.items()):
+        # Any quoted use counts, so ids passed through parametrize or a constant are seen too.
+        if not any(re.search(rf"[\"']{re.escape(sid)}[\"']", source) for source in tests.values()):
+            report.error(md, f"snippet '{sid}' is not executed by any tests/snippets/test_*.py "
+                             f"(add a test that calls load(\"{sid}\") or code(\"{sid}\"))")
+    for test, source in tests.items():
+        for match in SNIPPET_TEST_REF.finditer(source):
+            if match.group(1) not in snippets:
+                report.error(test, f"loads snippet '{match.group(1)}', but no reference has "
+                                   f"'<!-- snippet: {match.group(1)} -->'")
+
+
+def rule_titles(defined: Dict[str, Path]) -> Dict[str, Tuple[str, str]]:
+    """Rule ID -> (heading title, **Why:** text), for relevance checks."""
+    result = {}
+    for rule_id, path in defined.items():
+        entry = rule_entry(path.read_text(encoding="utf-8"), rule_id)
+        title = entry.splitlines()[0].split("·")[-1].strip() if entry else ""
+        result[rule_id] = (title, entry_labels(entry).get("Why", ""))
+    return result
+
+
+def stems(text: str) -> Set[str]:
+    stop = {"that", "this", "with", "from", "into", "only", "never", "every", "instead", "when", "your", "them",
+            "they", "there", "their", "which", "would", "could", "should", "must", "does", "have", "than", "then"}
+    return {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in stop}
+
+
+def check_cited_rule_ids(report: Report, defined: Dict[str, Path]) -> None:
+    """Rule IDs cited in hooks, agents, skills, docs and templates must exist.
+
+    A hook message is also expected to share a word with the rule it cites (a warning, since it is a heuristic)."""
+    prefixes = {rule_id.split("-")[0] for rule_id in defined}
+    titles = rule_titles(defined)
+    files = (sorted((ROOT / "hooks" / "scripts").glob("*.py")) + sorted((ROOT / "agents").glob("*.md"))
+             + sorted((ROOT / "skills").rglob("*.md")) + sorted((ROOT / "docs").glob("*.md"))
+             + [ROOT / "README.md", ROOT / "core" / "CORE.md"]
+             + sorted(p for p in (ROOT / "templates").rglob("*") if p.is_file()))
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, FileNotFoundError):
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            for match in RULE_ID.finditer(line):
+                rule_id = f"{match.group(1)}-{match.group(2)}"
+                if match.group(1) not in prefixes:
+                    continue
+                if rule_id not in defined:
+                    report.error(path, f"line {number}: cites {rule_id}, which does not exist")
+                elif path.suffix == ".py" and path.parent.name == "scripts":
+                    title, why = titles[rule_id]
+                    if not stems(RULE_ID.sub("", line)) & stems(f"{title} {why}"):
+                        report.warn(path, f"line {number}: the message citing {rule_id} shares no words with that "
+                                          f"rule's title or Why ('{title[:60]}'); is it the right rule?")
+
+
+def check_rule_ranges(report: Report, defined: Dict[str, Path]) -> None:
+    """A span like "DATA-1 to DATA-8" must name rules that exist; a span from 1 must reach the last rule.
+
+    On a line that links to a references file, every rule in the span must be defined in that file."""
+    highest: Dict[str, int] = {}
+    for rule_id in defined:
+        prefix, number = rule_id.split("-")
+        highest[prefix] = max(highest.get(prefix, 0), int(number))
+    files = (sorted((ROOT / "agents").glob("*.md")) + sorted((ROOT / "skills").glob("*/SKILL.md"))
+             + sorted((ROOT / "docs").glob("*.md")) + [ROOT / "README.md", ROOT / "core" / "CORE.md"])
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        for match in RULE_RANGE.finditer(text):
+            prefix, first, last = match.group(1), int(match.group(2)), int(match.group(3))
+            if prefix not in highest or first >= last:
+                continue
+            span = f"{prefix}-{first}..{last}"
+            line_start = text.rfind("\n", 0, match.start()) + 1
+            line_end = text.find("\n", match.end())
+            line = text[line_start : line_end if line_end != -1 else len(text)]
+            missing = [f"{prefix}-{n}" for n in range(first, last + 1) if f"{prefix}-{n}" not in defined]
+            if missing:
+                report.error(path, f"rule range {span} names rules that do not exist: {', '.join(missing)}")
+                continue
+            linked = re.search(r"\]\((references/[\w.-]+\.md)\)", line)
+            if linked:
+                target = (path.parent / linked.group(1)).resolve()
+                elsewhere = [f"{prefix}-{n}" for n in range(first, last + 1) if defined[f"{prefix}-{n}"].resolve() != target]
+                if elsewhere:
+                    report.error(path, f"rule range {span} is linked to {linked.group(1)}, but "
+                                       f"{', '.join(elsewhere)} {'is' if len(elsewhere) == 1 else 'are'} defined in another file")
+            elif first == 1 and last < highest[prefix]:
+                report.error(path, f"rule range {span} stops short: {prefix}-{highest[prefix]} exists. "
+                                   f"Update the range or write 'the {prefix} rules'")
+
+
+def check_banned_phrases(report: Report) -> None:
+    """Wording that points at an employer's private code, or cites unverifiable experience."""
+    for path in tracked_text_files():
+        if path == Path(__file__).resolve():
+            continue
+        try:
+            lowered = path.read_text(encoding="utf-8").lower()
+        except UnicodeDecodeError:
+            continue
+        for phrase in BANNED_PHRASES:
+            if phrase in lowered:
+                report.error(path, f"banned phrase '{phrase}': cite a public source, or say 'house policy' and why")
+
+
+def check_template_drift(report: Report) -> None:
+    """What the references say the templates set must be in the templates."""
+    baseline = ROOT / "skills" / "dotnet-standards" / "references" / "build-baseline.md"
+    editorconfig = ROOT / "templates" / "dotnet" / ".editorconfig"
+    text = baseline.read_text(encoding="utf-8")
+    section = re.search(r"^## Analyzer rule IDs worth gating on\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    if section is None:
+        report.error(baseline, "section '## Analyzer rule IDs worth gating on' not found; "
+                               "update check_template_drift in tools/validate.py to match the new layout")
+    else:
+        configured = set(re.findall(r"^\s*dotnet_diagnostic\.(\w+)\.severity\s*=", editorconfig.read_text(encoding="utf-8"), re.MULTILINE))
+        ids = [i for row in re.findall(r"^\|\s*([A-Z]{2,}\d+(?:\s*,\s*[A-Z]{2,}\d+)*)\s*\|", section.group(1), re.MULTILINE)
+               for i in re.split(r"\s*,\s*", row)]
+        if not ids:
+            report.error(baseline, "no analyzer IDs found in the gating table")
+        for diagnostic in ids:
+            if diagnostic not in configured:
+                report.error(editorconfig, f"{diagnostic} is in build-baseline.md's gating table (\"the template "
+                                           f".editorconfig sets these\") but has no dotnet_diagnostic line here")
+    ini_path = ROOT / "templates" / "python" / "importlinter.ini"
+    ini = configparser.ConfigParser()
+    ini.read(ini_path, encoding="utf-8")
+    forbidden = {m.strip() for name in ini.sections() if ini.get(name, "type", fallback="") == "forbidden"
+                 for m in ini.get(name, "forbidden_modules", fallback="").split()}
+    if not forbidden:
+        report.error(ini_path, "no forbidden_modules found in any forbidden contract")
+    for md in sorted((ROOT / "skills").rglob("*.md")):
+        for paragraph in md.read_text(encoding="utf-8").split("\n\n"):
+            if "importlinter.ini" not in paragraph or not re.search(r"(?i)forbid|\bkeeps?\b.*\bout of\b", paragraph, re.DOTALL):
+                continue
+            for module in re.findall(r"`([a-z_][a-z0-9_]*)`", paragraph):
+                if module not in forbidden:
+                    report.error(ini_path, f"{md.relative_to(ROOT)} says the template forbids `{module}`, "
+                                           "but no forbidden contract lists it")
+
+
+def tracked_text_files() -> List[Path]:
+    return [p for p in ROOT.rglob("*") if p.is_file() and not any(
+        part in (".git", "research", "results", "__pycache__") for part in p.relative_to(ROOT).parts
+    ) and p.suffix in (".md", ".py", ".json", ".toml", ".ini", ".txt", ".props", ".cs", ".yml", ".yaml", ".editorconfig", "")]
+
+
 def check_manifest_and_core(report: Report) -> None:
     manifest = ROOT / ".claude-plugin" / "plugin.json"
     data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -381,9 +727,7 @@ def check_readme(report: Report, agents: List[str]) -> None:
 def check_leaks(report: Report) -> None:
     private_terms_file = ROOT / "tools" / "private-terms.txt"  # gitignored; one term per line
     private = [t.strip().lower() for t in private_terms_file.read_text().splitlines() if t.strip()] if private_terms_file.is_file() else []
-    shipped = [p for p in ROOT.rglob("*") if p.is_file() and not any(
-        part in (".git", "research", "results", "__pycache__") for part in p.relative_to(ROOT).parts
-    ) and p.suffix in (".md", ".py", ".json", ".toml", ".ini", ".txt", ".props", ".cs", ".yml", ".yaml", ".editorconfig", "")]
+    shipped = tracked_text_files()
     if not shipped:
         report.error(ROOT, "no files scanned for leaks")
     for path in shipped:
@@ -411,6 +755,11 @@ def main() -> int:
     check_evals(report)
     check_readme(report, agents)
     check_leaks(report)
+    check_banned_phrases(report)
+    check_snippets(report)
+    check_cited_rule_ids(report, defined)
+    check_rule_ranges(report, defined)
+    check_template_drift(report)
     for warning in report.warnings:
         print(f"warning: {warning}")
     for error in report.errors:

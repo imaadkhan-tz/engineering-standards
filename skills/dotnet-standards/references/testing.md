@@ -87,11 +87,14 @@ public sealed class ShopApiFactory(PostgresFixture postgres) : WebApplicationFac
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("ConnectionStrings:Shop", postgres.ConnectionString);
-        builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock)));
+        builder.ConfigureTestServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock)));
     }
 }
 ```
 Notes:
+- `ConfigureTestServices` (from `Microsoft.AspNetCore.TestHost`) runs after the app's own registrations,
+  so the replacement visibly wins; plain `ConfigureServices` also works with minimal hosting but hides
+  that ordering.
 - xUnit v3's `IAsyncLifetime` returns `ValueTask`. Testcontainers 4.x takes the image in the builder
   constructor; pin a tag, never `latest`.
 - Apply migrations to the container in the fixture (the one place `MigrateAsync` is legitimate; suppress

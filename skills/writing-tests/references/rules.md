@@ -286,6 +286,18 @@ Trail of Bits `property-based-testing` plugin (paraphrased), https://github.com/
 one, so coverage targets reward exactly the tests this skill rejects. A floor on changed lines catches untested
 code; mutation testing measures whether the tests would notice a wrong line.
 
+**Bad / good:**
+```python
+# Bad: runs the pricing code and checks nothing; coverage goes up, a wrong discount still passes
+def test_quote() -> None:
+    quote_for(cart_with(items=3))
+
+# Good: asserts the outcome, so the mutant that changes the threshold or the rate fails it
+def test_quote_applies_the_bulk_discount_from_three_items() -> None:
+    assert quote_for(cart_with(items=3)).discount_rate == Decimal("0.10")
+    assert quote_for(cart_with(items=2)).discount_rate == Decimal("0")
+```
+
 **How:** branch coverage (`--cov-branch`) with a diff-coverage floor (`diff-cover coverage.xml
 --compare-branch=origin/main --fail-under=90`, or the repo's existing number); `mutmut` or Stryker.NET (`--since`
 for changed code) on modules where a silent bug is expensive: money, auth, permissions, data migration,
@@ -375,7 +387,14 @@ error. Each changed unit gets a pass through the lenses.
 authorization and cross-tenant access, ordering and replay, cross-boundary contracts, lifecycle, silent
 degradation. For each relevant failure mode, find the existing test or write one.
 
+**Bad / good:**
 ```python
+# Bad: the only test is the happy path
+def test_add_line(cart):
+    cart.add_line(sku="KB-01", qty=1)
+    assert len(cart.lines) == 1
+
+# Good: the boundaries and the other tenant, each named
 @pytest.mark.parametrize("qty", [0, -1, MAX_QTY + 1], ids=["zero", "negative", "over_max"])
 def test_add_line_rejects_quantity_outside_range(cart, qty):
     with pytest.raises(InvalidQuantity):
@@ -406,6 +425,13 @@ test (CORE invariant 2).
 (it must fail on the assertion, not on an import); write the least code that passes; run; refactor with tests
 green; repeat.
 
+**Bad / good:**
+```text
+Bad:  tests for all five behaviours, then all the code, then one run: everything passes the first time,
+      so no test was ever seen failing.
+Good: test 1 -> run: fails on the assertion -> least code -> green -> test 2 -> run: fails -> ...
+```
+
 **Enforced by:** review; VER-2 (the revert check) catches tests that were never red.
 
 **Doesn't apply when:** pinning existing behaviour before a refactor (characterization tests pass from the start
@@ -421,13 +447,23 @@ Development: By Example* (2002).
 **Why:** Agents import what they know best: `unittest.mock` in a pytest-mock codebase, Moq next to NSubstitute,
 FluentAssertions in a Shouldly project, a new factory library beside the existing builders. Each import splits
 conventions, adds a dependency (sometimes with licence terms: FluentAssertions v8 is commercial for commercial
-use), and makes the next reader learn two ways. Listing the stack in the repo's steering file stopped this in
-practice.
+use), and makes the next reader learn two ways. Writing the stack down in the repo's steering file (CLAUDE.md)
+is the cheapest way to prevent it.
 
 **How:** before writing, find: runner and config (`pyproject.toml [tool.pytest]`, `*.csproj` test SDK); assertion
 style (plain `assert`, Shouldly, xUnit `Assert`); doubles (pytest-mock, `unittest.mock`, NSubstitute, Moq, or
 hand-written fakes); fixtures and builders (`conftest.py`, factory classes, `IClassFixture`); integration approach
 (Testcontainers, `WebApplicationFactory`); naming convention. Copy the nearest existing test's shape.
+
+**Bad / good:**
+```python
+# Bad: the suite uses hand-written fakes as fixtures; this adds a second mocking style and patches a path
+@patch("app.billing.gateway.refund")
+def test_refund(refund_mock): ...
+
+# Good: the shape of the neighbouring tests
+def test_refund_above_the_captured_amount_is_rejected(fake_gateway: FakeGateway) -> None: ...
+```
 
 **Enforced by:** review; a new test dependency in a diff is a red flag.
 

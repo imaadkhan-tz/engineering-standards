@@ -5,9 +5,8 @@ description: Use when about to say work is done, fixed, passing, working or read
 
 # Verifying work
 
-A claim about code is a prediction until a command in this session has tested it. Agents fail
-here more than anywhere else: they write the change, read it once, feel confident, and report
-"done". The reader of a hand-off cannot tell confidence from evidence, so the hand-off must carry
+A claim about code is a prediction until a command in this session has tested it. The common
+failure: write the change, read it once, feel confident, and report "done". The reader of a hand-off cannot tell confidence from evidence, so the hand-off must carry
 the evidence itself: the command, its output, and what it proves. Verification costs minutes; a
 false "done" costs a reviewer's trust in every later claim.
 
@@ -57,7 +56,9 @@ All of these are true, or the hand-off says which one is not and why:
 
 ## Stop gate
 A repository may opt in to the plugin's `stop_gate` hook, which runs the `"check"` command from
-`.claude/engineering-standards.json` when you try to finish and blocks while it fails. Treat it as a
+`.claude/engineering-standards.json` when you try to finish if anything changed this session. It
+blocks once on a failure and re-runs on your next attempt; if it still fails, you may stop but the user
+is told the work is not verified. Treat it as a
 backstop, not your verification. Run the same command yourself before you finish, so the gate
 confirms what you already know. If the gate blocks, read its output and fix the cause. Never edit the
 config, the command, or the tests to get past it; if the gate itself is wrong, say so and stop.

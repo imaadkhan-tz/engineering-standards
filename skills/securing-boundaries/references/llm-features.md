@@ -46,9 +46,11 @@ outbound tools and its output is rendered without auto-loading links or images.
 
 ```python
 def execute_proposal(p: ProposedAction, *, user: User, confirmed_by_user: bool) -> None:
-    if p.requires_confirmation and not confirmed_by_user:
+    # Same policy as the REST endpoint. It runs before asking, so nobody confirms an action that would be
+    # refused, and again on the confirmed call, because rights can change while the user decides.
+    policy.authorize(user, p)
+    if p.requires_confirmation and not confirmed_by_user:   # set by the tool's code, never by the model
         raise ConfirmationRequired(p)
-    policy.authorize(user, p)       # same policy as the REST endpoint for this action
     actions.run(p, acting_user=user)
 ```
 

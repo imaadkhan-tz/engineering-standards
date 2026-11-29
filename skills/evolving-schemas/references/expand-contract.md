@@ -1,6 +1,6 @@
 # Expand and contract: sequences that survive a rolling deploy
 
-Last verified: 2026-11-28. Assumes PostgreSQL 15+, Alembic 1.x, EF Core 10.
+Last verified: 2026-11-29 (rename sequence and trigger run on PostgreSQL 16 with old and new writers interleaved). Assumes PostgreSQL 15+, Alembic 1.x, EF Core 10.
 
 ## Contents
 - The invariant
@@ -31,12 +31,24 @@ Goal: `users.email` to `users.email_address` on a large, live table.
 | Release | Schema | Code | Rollback |
 |---|---|---|---|
 | R1 expand | `ADD COLUMN email_address text` (nullable, no default: metadata-only) | Writes both columns on every insert/update; reads `email` | Revert code; drop the empty column later |
-| R2 backfill | none | Batched job copies `email` into `email_address` where null (DATA-3) | Stop the job; it is idempotent |
+| R2 backfill | none | Once every replica runs R1, a batched job copies `email` into `email_address` wherever the two differ (DATA-3); then the reconciliation query returns 0 | Stop the job; it is idempotent |
 | R3 constrain | `CHECK (email_address IS NOT NULL) NOT VALID`, `VALIDATE`, then `SET NOT NULL`; new unique index built `CONCURRENTLY` if `email` had one | Still writes both; now reads `email_address` | Revert code to read `email`; both are still populated |
-| R4 stop writing | none | Writes only `email_address`; the ORM no longer maps `email` | Revert code; backfill any rows written in between |
+| R4 stop writing | `ALTER COLUMN email DROP NOT NULL` (metadata-only), applied before the code ships | Writes only `email_address`; the ORM no longer maps `email` | Revert code. Before rolling back to a release that reads `email`, copy `email_address` back into rows where the two differ |
 | R5 contract | `DROP COLUMN email` (after `email` is out of every query, view, report and replica consumer) | none | Restore needs a backup; that's why R5 waits a full release |
 
+Reconciliation query, run before R3 switches reads and kept in the PR as evidence:
+
+```sql
+SELECT count(*) FROM users WHERE email_address IS DISTINCT FROM email;  -- must be 0
+```
+
 Notes:
+- The backfill copies rows where the columns differ, not only rows where `email_address` is null. During the R1
+  rollout an old replica can update `email` on a row a new replica already wrote, leaving a stale, non-null
+  `email_address` that a `WHERE email_address IS NULL` backfill never touches. Start the backfill after the last
+  old replica is gone, or install the trigger below in R1, which keeps old writers in sync from the start.
+- R4's `DROP NOT NULL` must land before any replica stops writing `email`. Otherwise every insert from the new
+  code fails with a not-null violation. The old unique index can stay until R5, because NULLs don't collide.
 - R1 and R3 can't be one release: the `NOT NULL` would fail on unfilled rows, and old code doesn't write the new column.
 - Unmap the old column from the ORM (R4) before dropping it (R5). SQLAlchemy and EF select every mapped column, so
   dropping a still-mapped column breaks N even if no code "uses" it.
@@ -65,7 +77,8 @@ Never add a volatile default (`DEFAULT now()` is stable and fine; `clock_timesta
 existing table rewrite it).
 
 ## Drop a column or table
-1. Stop reading it. 2. Stop writing it and unmap it from the ORM. 3. Deploy and wait at least one full release (and the
+1. Stop reading it. 2. If it is `NOT NULL`, drop that first (metadata-only); then stop writing it and unmap it
+from the ORM. 3. Deploy and wait at least one full release (and the
 retention of any queue whose messages still carry it). 4. Drop it in its own migration with a `lock_timeout`.
 
 For EF Core, also remove the property from the model snapshot in the same release as step 2, or the next generated
@@ -83,13 +96,26 @@ new column during the migrate phase:
 ```sql
 CREATE FUNCTION users_sync_email() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF NEW.email_address IS NULL THEN NEW.email_address := NEW.email; END IF;
-  IF NEW.email IS NULL THEN NEW.email := NEW.email_address; END IF;
+  IF TG_OP = 'INSERT' THEN
+    NEW.email_address := coalesce(NEW.email_address, NEW.email);
+    NEW.email := coalesce(NEW.email, NEW.email_address);
+  ELSIF NEW.email IS DISTINCT FROM OLD.email
+        AND NEW.email_address IS NOT DISTINCT FROM OLD.email_address THEN
+    NEW.email_address := NEW.email;      -- a writer that knows only email changed it
+  ELSIF NEW.email_address IS DISTINCT FROM OLD.email_address
+        AND NEW.email IS NOT DISTINCT FROM OLD.email THEN
+    NEW.email := NEW.email_address;      -- a writer that knows only email_address changed it
+  END IF;
   RETURN NEW;
 END $$;
-CREATE TRIGGER users_sync_email BEFORE INSERT OR UPDATE ON users
+CREATE TRIGGER users_sync_email BEFORE INSERT OR UPDATE OF email, email_address ON users
   FOR EACH ROW EXECUTE FUNCTION users_sync_email();
 ```
+Compare against `OLD`, never only `NEW`. An old writer's `UPDATE users SET email = 'new@x'` arrives with
+`NEW.email_address` still holding the previous, non-null value, so a trigger that copies only when one side is
+null leaves the two columns disagreeing. Create the column and the trigger in the same R1 migration, so no write
+falls between them.
+
 The trigger is temporary infrastructure: it gets dropped in the contract release, and the PR that adds it says so.
 Prefer application dual-writes when you own every writer, because triggers are invisible to anyone reading the code.
 

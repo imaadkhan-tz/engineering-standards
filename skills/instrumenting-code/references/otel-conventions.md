@@ -137,9 +137,12 @@ publishes with the original request's context rather than its own.
 
 ## Sampling
 
-- In services: `ParentBased(TraceIdRatioBased(r))`, so a request is either fully sampled or not across services.
+- In services: the SDK default, `ParentBased(AlwaysOn)`, exporting every span; children follow the parent's
+  decision, so a request is either fully kept or not across services.
 - In the collector: tail sampling that keeps all traces with an error status, all traces above the route's
-  latency threshold, and a ratio of the rest.
+  latency threshold, and a ratio of the rest. A head ratio in the SDK would drop errors before the tail
+  sampler sees them (OBS-10). Route spans by trace ID (`loadbalancing` exporter) so one instance sees the
+  whole trace.
 - SLIs and alerts come from metrics recorded on every request, not from sampled traces.
 - Logs: if you sample, sample INFO successes only; keep every WARNING, ERROR and failed request's wide event.
 

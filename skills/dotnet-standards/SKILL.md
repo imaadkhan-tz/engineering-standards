@@ -82,6 +82,7 @@ Ordered by impact. Full entries, with examples and exceptions, are in the refere
 - NET-20: Don't add MediatR, AutoMapper or FluentAssertions by default; each is now commercially licensed and adds indirection the code rarely needs.
 - NET-21: Encode layer and bounded-context boundaries as architecture tests that run in CI.
 - NET-22: Make tests deterministic: `FakeTimeProvider` instead of sleeps, `WebApplicationFactory` for HTTP, and the test's `CancellationToken`.
+- NET-23: Make System.Text.Json reject unknown members, nulls in non-nullable members, missing record parameters and quoted numbers at the API boundary.
 
 ## Upgrading .NET 8 services
 .NET 8 (LTS) and .NET 9 (STS) both left support on 10 November 2026; they get no more security
@@ -126,6 +127,7 @@ library support. The upgrade checklist:
 - `FromSqlRaw($"...")` or `ExecuteSqlRaw` with concatenation. `UseInMemoryDatabase` in a test.
 - `Database.Migrate()` or `MigrateAsync()` in `Program.cs`.
 - `IgnoreQueryFilters()` with no comment explaining why cross-tenant access is safe there.
+- A request DTO bound with the default JSON options (no `UnmappedMemberHandling.Disallow`); `[JsonDerivedType]` missing on a polymorphic request type.
 - `#pragma warning disable` or `<NoWarn>` without a reason. `null!` on a non-test field.
 - A new `PackageReference` with a `Version` attribute in a solution that uses central package management.
 
@@ -135,16 +137,16 @@ library support. The upgrade checklist:
 | "It builds clean." | `dotnet build` output with `TreatWarningsAsErrors` on, run in this session. | An IDE with no red squiggles. |
 | "No blocking calls." | Build clean with RS0030, VSTHRD002 and CA2016 active; diff search for `.Result`/`.Wait(`. | "I used async everywhere." |
 | "The query is efficient." | The generated SQL (`ToQueryString()` or the command log) showing one bounded statement. | The LINQ looks reasonable. |
-| "Tenancy is enforced." | The architecture test listing every tenant-owned entity with a filter, passing; a test where tenant B can't read tenant A's row. | A filter on the entity you touched. |
+| "Tenancy is enforced." | The architecture test listing every tenant-owned entity with a filter, passing; a test where tenant B can't read tenant A's row. | A filter on the entity you touched, or the architecture test alone (it proves the filter exists, not that it restricts). |
 | "Persistence works." | Tests run against the real engine in a container, with output. | In-memory provider or SQLite tests passing. |
 | "Startup config is valid." | The app starts with missing config and fails fast with a named option, shown once. | `ValidateDataAnnotations()` present without `ValidateOnStart()`. |
 
 ## References
 - [references/build-baseline.md](references/build-baseline.md): `Directory.Build.props`, central packages, lock files, NuGet audit, analyzers, `.editorconfig`, banned APIs (NET-4). Open when creating a solution or touching build files.
 - [references/async.md](references/async.md): .NET-specific async rules on top of `writing-concurrent-code` (NET-1 to NET-3). Open when writing async code, hosted services or background work.
-- [references/aspnetcore.md](references/aspnetcore.md): HTTP clients, errors, options, DI validation, health, rate limiting, logging, time (NET-5 to NET-9, NET-19). Open when adding endpoints, middleware or outbound calls.
+- [references/aspnetcore.md](references/aspnetcore.md): HTTP clients, errors, options, DI validation, health, rate limiting, logging, time, JSON strictness (NET-5 to NET-9, NET-19, NET-23). Open when adding endpoints, middleware or outbound calls.
 - [references/efcore.md](references/efcore.md): queries, writes, migrations, pooling, tenancy, persistence tests (NET-10 to NET-16). Open for any EF Core change.
-- [references/design.md](references/design.md): types, nullability, project structure, handler style, library choices (NET-17 to NET-20). Open when adding types, projects or dependencies.
+- [references/design.md](references/design.md): types, nullability, project structure, handler style, library choices (NET-17, NET-18 and NET-20). Open when adding types, projects or dependencies.
 - [references/architecture-tests.md](references/architecture-tests.md): ArchUnitNET rules for layers, contexts, tenancy and events (NET-15, NET-21). Open when adding a project, context or entity.
 - [references/testing.md](references/testing.md): xUnit v3, `WebApplicationFactory`, Testcontainers, fakes, property and mutation testing (NET-22). Open when writing or reviewing .NET tests.
 - Templates for `/standards:setup`: `templates/dotnet/` in this plugin (README explains the merge).

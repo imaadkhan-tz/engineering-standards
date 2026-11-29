@@ -65,8 +65,10 @@ Diff the environments systematically before theorising:
 ```bash
 # Python: interpreter, resolved packages, env, config actually loaded
 uv run python -VV
-uv pip freeze > /tmp/here.txt        # compare with the same command there
-env | sort | grep -v -i -E 'token|secret|key|password' > /tmp/env-here.txt
+uv pip freeze > "${TMPDIR:-/tmp}/here.txt"        # compare with the same command there
+# Readable only by you, and without anything that can carry a credential (URLs and DSNs embed passwords).
+(umask 077; env | sort | grep -v -i -E 'token|secret|key|pass|pwd|auth|cred|cookie|session|_url|_uri|dsn|conn' \
+  > "${TMPDIR:-/tmp}/env-here.txt")
 uv run python -c "from app.settings import settings; print(settings.model_dump(exclude={'secrets'}))"
 ```
 ```bash

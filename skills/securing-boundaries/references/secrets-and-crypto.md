@@ -1,6 +1,7 @@
 # Secrets, passwords, tokens and crypto
 
-Last verified: 2026-11-28. Assumes Python 3.12+ with `cryptography`, `argon2-cffi` and PyJWT 2.x; .NET 10.
+Last verified: 2026-11-29. Assumes Python 3.12+ with `cryptography`, `argon2-cffi`, PyJWT 2.14+ and pyca `bcrypt` 5;
+.NET 10.
 
 ## Contents
 - Secret delivery, in order of preference
@@ -67,14 +68,41 @@ Policy: OWASP Password Storage Cheat Sheet, checked 2026-11-28.
 
 - `argon2-cffi`'s `PasswordHasher()` defaults to RFC 9106's low-memory profile (t=3, m=64 MiB, p=4), above the minimum.
   Use `check_needs_rehash` on login to upgrade old hashes transparently.
-- bcrypt silently truncates at 72 bytes; pre-hashing to get around that has its own pitfalls. Another reason to choose Argon2id.
+- bcrypt reads at most 72 bytes. pyca `bcrypt` 5.0 raises `ValueError` on longer input (a 500 if nothing catches it);
+  older versions and many other libraries truncate silently. On a legacy bcrypt path, refuse longer passwords when
+  hashing and say why, and verify existing hashes against the first 72 bytes, which is all a truncating library ever
+  hashed, then rehash with Argon2id. Pre-hashing to lift the limit is easy to get wrong: a raw digest can contain a NUL
+  byte that ends the input early, and an unkeyed pre-hash lets a hash leaked elsewhere stand in for the password
+  ("password shucking"). OWASP's form is `bcrypt(base64(hmac_sha384(password, pepper)))`. Moving to Argon2id is simpler.
+<!-- snippet: sec-6-bcrypt-legacy -->
+```python
+import bcrypt
+
+MAX_BCRYPT_BYTES = 72
+
+class PasswordTooLong(ValueError): ...
+
+def hash_bcrypt(password: str) -> bytes:
+    raw = password.encode("utf-8")
+    if len(raw) > MAX_BCRYPT_BYTES:          # bytes, not characters: 37 x "é" is 74 bytes
+        raise PasswordTooLong(f"at most {MAX_BCRYPT_BYTES} UTF-8 bytes")   # map to 422 at the boundary
+    return bcrypt.hashpw(raw, bcrypt.gensalt(rounds=12))
+
+def verify_bcrypt(password: str, stored: bytes) -> bool:
+    # Hashes from a truncating library only ever saw the first 72 bytes; bcrypt 5 would raise on the rest.
+    return bcrypt.checkpw(password.encode("utf-8")[:MAX_BCRYPT_BYTES], stored)
+```
 - Rate-limit login and reset (SEC-8), and check new passwords against a breached-password list.
 
 ## Tokens: JWT and opaque
 - Pin algorithms; never read the allowed algorithm from the token header. Reject `none`.
-- Check `iss`, `aud`, `exp` (and `nbf`) every time, and require them to be present: in PyJWT, pass `audience=` and
-  `issuer=`, and list them in `options={"require": [...]}`, which checks presence.
-- Get keys from the issuer's JWKS endpoint with caching and a refresh on unknown `kid`.
+- Check `iss`, `aud` and `exp` every time, and require them to be present: in PyJWT, pass `audience=` and `issuer=`,
+  and list them in `options={"require": [...]}`, which checks presence. Check `nbf` when the token carries one (PyJWT
+  and the .NET handler do by default); RFC 7519 makes it optional, so don't require it.
+- Get keys from the issuer's JWKS endpoint with caching, and refresh on an unknown `kid` at most once per cooldown
+  period, rejecting the token while cooling down. Otherwise tokens with random `kid`s make you hammer the IdP.
+  PyJWT's `PyJWKClient` has a 30-second `cooldown_duration` from 2.14 (older versions refetch on every unknown `kid`);
+  .NET's `ConfigurationManager` waits `RefreshInterval` (5 minutes by default) between refreshes.
 - Access tokens short-lived (minutes); refresh tokens rotated on use, with reuse detection.
 - HS256 secrets: at least 256 bits from a CSPRNG, never a passphrase. Prefer asymmetric signing (RS256, ES256, EdDSA)
   when more than one service verifies, so verifiers can't mint tokens.
@@ -86,21 +114,34 @@ Policy: OWASP Password Storage Cheat Sheet, checked 2026-11-28.
   in .NET. `==` returns early at the first differing byte.
 - HMAC keys: at least 32 random bytes for HMAC-SHA256.
 - Incoming webhooks: verify the signature over the raw body bytes (before JSON parsing), check a timestamp within a
-  short window, and dedupe by event id to stop replays.
+  short window, and dedupe by event id to stop replays. Headers are attacker input: a malformed timestamp or signature
+  must come out as `InvalidSignature` (401), not a `ValueError` or `TypeError` (500).
+<!-- snippet: sec-10-verify-webhook -->
 ```python
+import hashlib, hmac, time
+
+class InvalidSignature(Exception): ...
+class StaleWebhook(InvalidSignature): ...
+
 def verify_webhook(raw_body: bytes, signature_hex: str, timestamp: str, secret: bytes) -> None:
-    if abs(time.time() - int(timestamp)) > 300:
+    try:
+        sent_at = int(timestamp)                 # "1e9", "" or None raise here
+        signature = bytes.fromhex(signature_hex) # non-hex, odd length or non-ASCII raise here
+    except (TypeError, ValueError):
+        raise InvalidSignature() from None
+    if abs(time.time() - sent_at) > 300:
         raise StaleWebhook()
-    expected = hmac.new(secret, f"{timestamp}.".encode() + raw_body, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, signature_hex):
+    expected = hmac.new(secret, timestamp.encode() + b"." + raw_body, hashlib.sha256).digest()
+    if not hmac.compare_digest(expected, signature):   # bytes on both sides: str raises TypeError on non-ASCII
         raise InvalidSignature()
 ```
 
 ## Encryption
 - Use AEAD: AES-256-GCM or ChaCha20-Poly1305 (`cryptography.hazmat.primitives.ciphers.aead`, .NET `AesGcm`). Never ECB;
   never CBC without a MAC.
-- Nonces: 96-bit random for AES-GCM, never reused with the same key. For high volumes under one key, use a KMS
-  envelope scheme or XChaCha20 so random nonces stay safe.
+- Nonces: 96-bit random for AES-GCM, never reused with the same key. Store the nonce with the ciphertext
+  (`nonce + ciphertext`, split on read); it isn't secret. For high volumes under one key, use a KMS envelope scheme or
+  XChaCha20 so random nonces stay safe.
 - Prefer a higher-level API: Fernet for simple symmetric encryption, cloud KMS envelope encryption for data at rest,
   libsodium/`PyNaCl` sealed boxes for public-key cases.
 - Keys live in a KMS or secret manager, separated from the data they protect; plan key versioning from the start.
@@ -126,6 +167,9 @@ def verify_webhook(raw_body: bytes, signature_hex: str, timestamp: str, secret: 
 - The Twelve-Factor App, "Config": https://12factor.net/config
 - OWASP Password Storage Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
 - OWASP JSON Web Token Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html
+- RFC 7519 §4.1.5 (`nbf` is optional): https://www.rfc-editor.org/rfc/rfc7519#section-4.1.5
+- PyJWT `PyJWKClient` (`cooldown_duration`): https://pyjwt.readthedocs.io/en/stable/api.html ; .NET `ConfigurationManager<T>.RefreshInterval`: https://learn.microsoft.com/dotnet/api/microsoft.identitymodel.protocols.configurationmanager-1.refreshinterval
+- pyca bcrypt (5.0 raises on input over 72 bytes): https://github.com/pyca/bcrypt/blob/main/CHANGELOG.rst
 - RFC 8725, JWT Best Current Practices: https://www.rfc-editor.org/rfc/rfc8725
 - OWASP Cryptographic Storage Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html
 - RFC 2104 (HMAC; key length guidance in §3): https://www.rfc-editor.org/rfc/rfc2104

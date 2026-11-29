@@ -5,3 +5,4 @@ __pycache__/
 .DS_Store
 .venv/
 tools/private-terms.txt
+.pytest_cache/

@@ -1,6 +1,6 @@
 # Testing: Python specifics
 
-Last verified: 2026-11-28. Assumes pytest 9.2, pytest-asyncio 1.5, pytest-randomly 5.1, pytest-xdist
+Last verified: 2026-11-29. Assumes pytest 9.2, pytest-asyncio 1.5, pytest-randomly 5.1, pytest-xdist
 3.8, pytest-socket 0.8, Hypothesis 6.170, testcontainers 4.15, time-machine 3.6, diff-cover 11,
 mutmut 3.9, SQLAlchemy 2.1.
 
@@ -24,6 +24,7 @@ removes the API. Tests that pass only in file order, or only with the network up
 fail at random in CI.
 
 **Bad / good:**
+<!-- snippet: py-15-pytest-config -->
 ```toml
 # Bad: nothing, or only addopts = "-v"
 
@@ -74,19 +75,36 @@ def test_cursor_round_trip(offset: int) -> None: ...
 def test_cursor_round_trips(offset: int, sort: SortKey) -> None:
     assert Cursor.decode(Cursor(offset, sort).encode()) == Cursor(offset, sort)
 ```
+<!-- snippet: py-29-hypothesis-profiles -->
 ```python
-# tests/conftest.py: CI writes failures to a directory it uploads as an artifact;
-# developers replay CI's failures locally, read-only.
+# tests/conftest.py: CI writes failures to a directory it uploads as an artifact. Developers opt in
+# to replaying CI's failures, read-only: HYPOTHESIS_REPLAY_CI=1 pytest --force-enable-socket
+import os
+
+import pytest
 from hypothesis import settings
 from hypothesis.database import (DirectoryBasedExampleDatabase, GitHubArtifactDatabase,
                                  MultiplexedDatabase, ReadOnlyDatabase)
 
+REPLAY_CI = os.environ.get("HYPOTHESIS_REPLAY_CI") == "1"
 local = DirectoryBasedExampleDatabase(".hypothesis/examples")
 settings.register_profile("ci", database=local, deadline=None, print_blob=True)
-settings.register_profile("dev", database=MultiplexedDatabase(
-    local, ReadOnlyDatabase(GitHubArtifactDatabase("<owner>", "<repo>"))))
+settings.register_profile("dev", database=local)
+if REPLAY_CI:
+    # path= keeps conftest import free of storage access; the download happens in the first test.
+    from_ci = GitHubArtifactDatabase("<owner>", "<repo>", path=".hypothesis/github-artifacts")
+    settings.register_profile("dev", database=MultiplexedDatabase(local, ReadOnlyDatabase(from_ci)))
 settings.load_profile("ci" if os.environ.get("CI") else "dev")
+
+def pytest_configure(config: pytest.Config) -> None:
+    if REPLAY_CI:  # best effort: a missing token or artifact warns instead of failing every test
+        config.addinivalue_line("filterwarnings", "default:.*artifact:hypothesis.errors.HypothesisWarning")
 ```
+Two things in PY-15 shape this. `filterwarnings = ["error"]` turns Hypothesis's warnings into
+failures: building a `GitHubArtifactDatabase` without `path=` at conftest import raises
+`HypothesisSideeffectWarning`, and a failed download (no token, no artifact yet) raises
+`HypothesisWarning` in every test. `--disable-socket` blocks the download itself. So replaying is
+opt-in, needs sockets, and relaxes only the artifact warnings, only when opted in.
 `deadline=None` in CI because shared runners make timing noise look like a failure; keep the
 deadline locally to catch real slowness. `print_blob=True` prints a `@reproduce_failure` line.
 

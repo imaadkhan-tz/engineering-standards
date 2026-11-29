@@ -50,11 +50,29 @@ Both plugins read `.claude/engineering-standards.json` in the repository. An ove
 
 | Key | Meaning | Default |
 |---|---|---|
-| `check` | command the stop gate runs, and the definition of done: a shell string (`"make check"`) or an argument list (`["make", "check"]`) | none |
+| `check` | command the stop gate runs, and the definition of done: a command string split into words without a shell (`"make check"`) or an argument list (`["make", "check"]`); for pipes, `&&` or redirects use `["sh", "-c", "..."]`. Needs approval (below) | none |
 | `check_timeout_seconds` | stop-gate timeout | 600 |
-| `python_type_checker` | `pyright`, `mypy` or `none`, for post-edit feedback | `pyright` |
+| `python_type_checker` | type checker for post-edit feedback. Only `pyright`, `mypy`, `basedpyright` or `none` are accepted; `mypy` and `basedpyright` need approval | `pyright` |
 | `hooks.<name>` | mode per hook (see `docs/enforcement.md`) | see that page |
-| `post_edit_commands` | extra commands per file extension, `{file}` is replaced, e.g. `{".cs": ["dotnet", "format", "--verify-no-changes", "--include", "{file}"]}` | `{}` |
+| `post_edit_commands` | extra commands per file extension, `{file}` is replaced, e.g. `{".cs": ["dotnet", "format", "--verify-no-changes", "--include", "{file}"]}`. Needs approval | `{}` |
+
+### Approving repository commands
+
+The config file lives in the repository, so anyone who can change the repository can change which
+commands the hooks run. The hooks therefore run commands from it only after the user has approved
+them: the stop gate's `check`, every `post_edit_commands` entry, and a `python_type_checker` other
+than `pyright` or `none`. Approve with `/standards:doctor --approve` (from a terminal:
+`python3 <plugin root>/hooks/scripts/approve.py --approve <repo>`).
+
+- The approval covers that exact set of commands. Changing any of them, by hand or by an agent's
+  edit, needs a new approval.
+- It is stored per user, outside the repository (`~/.claude/engineering-standards/approved.json`),
+  so a clone, a branch or an overlay template cannot approve itself.
+- Until then the hooks skip those commands and print a notice with the approval command. The
+  built-in ruff and pyright runs, the guards and `scan_diff` work without approval.
+
+An overlay can ship the commands in its `templates/engineering-standards.json`; each user still
+approves them in each checkout.
 
 ## Installing both
 

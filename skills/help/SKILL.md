@@ -53,19 +53,21 @@ the spec, no silent failure, plus the before, while and after-writing rules.
 - `/standards:adr [decision]`: record a hard-to-reverse decision.
 
 **After building**
-- `/standards:harden [target]`: adversarial tests aimed at breaking the change; bugs reported, not fixed.
-- `/standards:review [target] [task]`: fresh-context parallel review; every finding validated.
+- `/standards:harden [target]`: adversarial tests aimed at breaking the change; bugs reported, not fixed;
+  probes that pass offered as regression tests.
+- `/standards:review [base | PR number] [task]`: fresh-context parallel review; every finding validated.
 
 **Repository setup**
 - `/standards:setup`: install the lint, type-check, test, analyzer, CI and PR templates without overwriting.
-- `/standards:doctor`: check hooks, tools, config and instruction files; reports only.
+- `/standards:doctor`: check hooks, tools, config and instruction files; reports only, except
+  `--approve`, which approves the commands in the repo's `.claude/engineering-standards.json`.
 - `/standards:audit-claude-md`: trim CLAUDE.md / AGENTS.md to what the code cannot say.
 - `/standards:learn [correction]`: turn a correction into a lint rule, test, hook or one CLAUDE.md line.
 - `/standards:help [task]`: this list.
 
 ## Agents (dispatched by /review and /harden; can be used directly)
 - `standards-reviewer`: the diff against these standards and the repo's own conventions.
-- `spec-reviewer`: the diff against the request: missing, extra, wrong.
+- `spec-reviewer`: the diff against the request: missing, extra, wrong (only when there is one).
 - `finding-validator`: proves or rejects one finding with evidence.
 - `silent-failure-hunter`: swallowed errors, plausible defaults, lost causes, uncapped retries.
 - `security-reviewer`: object-level authz, injection, deserialization, secrets, SSRF, LLM tool privilege.

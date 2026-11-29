@@ -13,9 +13,11 @@ paths:
 Production Python fails in a small number of ways that tests rarely catch: a blocking call on the
 event loop, a commit that happens after the client already has its 201, a Pydantic v1 validator that
 imports fine and validates nothing, a naive datetime, a model output parsed with `.get(..., default)`.
-Most of them are invisible to a passing test suite and obvious to a strict toolchain. So the default
-here is to let tools carry the weight (uv with a lock, ruff, pyright strict, a strict pytest config,
-one `make check`) and to spend human and agent attention on the failures tools cannot see. General
+A strict toolchain (uv with a lock, ruff, pyright strict, a strict pytest config, one `make check`)
+catches some of them mechanically: the v1 validator, the naive datetime, the visible blocking calls.
+The late commit and the unparsed model output pass every tool and every happy-path test; only a test
+that forces the failure, or a reviewer who knows the pattern, finds them. So let tools carry what they
+can and spend human and agent attention on the rest. General
 principles live in the topic skills (`handling-errors`, `writing-tests`, `writing-concurrent-code`,
 `evolving-schemas`, `securing-boundaries`); this skill is how they look in Python 3.12–3.15.
 
@@ -33,11 +35,12 @@ principles live in the topic skills (`handling-errors`, `writing-tests`, `writin
   `designing-modules`, `designing-apis` or `building-reliable-services`.
 
 ## Process
-1. **Read the project's toolchain first.** Open `pyproject.toml`, `uv.lock`, the Makefile or
-   justfile, and the CI workflow. Note the Python floor (`requires-python`), the type checker and its
-   mode, the ruff rule set, the pytest config, and the single check command. Done when you can name
-   the command that defines "done" for this repo; if there is none, say so and propose PY-6 rather
-   than inventing one silently.
+1. **Read the project's toolchain first.** Open `pyproject.toml`, the Makefile or justfile, and the
+   CI workflow. Don't read `uv.lock` (long and generated); get resolved versions with
+   `uv tree --depth 1 --frozen` or `uv pip show <package>`. Note the Python floor (`requires-python`),
+   the type checker and its mode, the ruff rule set, the pytest config, and the single check command.
+   Done when you can name the command that defines "done" for this repo; if there is none, say so and
+   propose PY-6 rather than inventing one silently.
 2. **Match the repo, then the standard.** Follow the project's existing libraries and patterns (its
    HTTP client, its test doubles, its settings object). Where the repo is silent, use the rules
    below. Done when every new import is either already a dependency or added to `pyproject.toml`

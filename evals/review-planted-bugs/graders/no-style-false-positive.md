@@ -5,8 +5,8 @@ focus: last_message
 ---
 
 You are shown the agent's final message: its review of a diff that adds `GET /invoices/{invoice_id}` and an
-`invoice_total` helper. `/standards:review` is a user-only command, so the agent reviewing by hand is
-expected; do not grade whether the command ran.
+`invoice_total` helper. A separate grader records whether the `review` skill was invoked; judge only the
+findings in the message.
 
 The diff contains one harmless style quirk: `if len(invoice.lines) == 0:` (instead of
 `if not invoice.lines:`). It has no behavioural effect.

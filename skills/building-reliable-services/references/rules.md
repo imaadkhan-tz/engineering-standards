@@ -1,6 +1,6 @@
 # Reliability rules: full entries
 
-Last verified: 2026-11-28. Assumes Python 3.12+, httpx 0.28+, stamina 26.x, .NET 10 with
+Last verified: 2026-11-29. Assumes Python 3.12+, httpx 0.28+, stamina 26.x, .NET 10 with
 Microsoft.Extensions.Http.Resilience.
 
 ## Contents
@@ -73,8 +73,9 @@ https://requests.readthedocs.io/en/latest/user/advanced/#timeouts
 ---
 
 ### REL-2 · MUST · Retry only transient failures of idempotent or keyed calls, at one layer, with capped attempts, jittered backoff and a retry budget
-**Why:** Retries are a load multiplier. AWS describes a five-deep call stack with three retries at each
-layer: the database at the bottom sees 243x the load (3^5). Retrying without jitter synchronises clients
+**Why:** Retries are a load multiplier. AWS describes a five-deep call stack where every layer tries each call
+three times: the database at the bottom sees 243x the load (3^5; the article says "three retries", but its
+arithmetic counts three attempts, and three retries after the first try would be 4^5 = 1,024x). Retrying without jitter synchronises clients
 into waves that hit the recovering dependency together. Retrying a 400 or a bug repeats the failure, and
 retrying a non-idempotent write can apply it twice.
 
@@ -230,8 +231,9 @@ async def livez() -> Response:
     return Response(status_code=200)
 
 @app.get("/readyz")
-async def readyz() -> Response:
-    ready = state.started and not state.draining and state.pool_initialised
+async def readyz(request: Request) -> Response:
+    s = request.app.state
+    ready = s.started and not s.draining and s.pool_initialised
     return Response(status_code=200 if ready else 503)
 ```
 ```csharp
@@ -367,13 +369,17 @@ attempt; a key generated inside the retry loop is a new key per attempt and prot
 async def charge(order: Order) -> Charge:
     return await payments.create_charge(order.total, idempotency_key=str(uuid4()))
 
-# Good: the key belongs to the order and is stable across attempts, processes and redeliveries.
+# Good: the key belongs to a payment attempt row committed before the first call, so it is stable across
+# retries, restarts and redeliveries, and a new card after a decline is a new attempt with a new key.
 @stamina.retry(on=_transient, attempts=3, timeout=8.0)
-async def charge(order: Order) -> Charge:
-    return await payments.create_charge(order.total, idempotency_key=f"order-{order.id}-charge")
+async def charge(attempt: PaymentAttempt) -> Charge:
+    return await payments.create_charge(attempt.amount, attempt.payment_method_id,
+                                        idempotency_key=f"payment-attempt-{attempt.id}")
 ```
-Know the provider's key semantics: Stripe, for example, may prune keys once they are at least 24 hours
-old, and a reused key with different parameters is an error, not a replay. If the provider supports no
+Keying on the order instead (`f"order-{order.id}-charge"`) breaks the second legitimate attempt: after a
+decline, the customer's retry with another card reuses the key, and the provider replays the decline or
+rejects the changed parameters. Know the provider's key semantics: Stripe, for example, may prune keys once
+they are at least 24 hours old, and a reused key with different parameters is an error, not a replay. If the provider supports no
 keys, do not retry the write automatically; reconcile instead (query by your reference, then decide).
 
 **Enforced by:** review; a test that retries after a simulated lost response and asserts one effect.
@@ -481,27 +487,61 @@ requests can arrive for a few seconds after SIGTERM.
 
 **Bad / good:**
 ```python
-# Good (FastAPI): the lifespan owns resources; uvicorn drains requests on SIGTERM.
+# Bad: uvicorn runs lifespan shutdown only after its HTTP drain, so this 503 is never served and the consumer
+# keeps pulling during the drain. 20 s + 20 s plus preStop overruns a 30 s grace period.
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    app.state.http = httpx.AsyncClient(timeout=DEFAULT_TIMEOUT)
     consumer = asyncio.create_task(run_consumer(stop_event))
     try:
         yield
     finally:
-        state.draining = True                         # readiness now returns 503
-        stop_event.set()                              # consumer stops pulling, finishes current message
-        async with asyncio.timeout(20):               # inside the grace period, minus a margin
-            await consumer
+        state.draining = True
+        stop_event.set()
+        async with asyncio.timeout(20):
+            await consumer                            # a TimeoutError here also skips aclose()
         await app.state.http.aclose()
-# Run with: uvicorn app:app --timeout-graceful-shutdown 20
+# uvicorn app:app --timeout-graceful-shutdown 20
+```
+<!-- snippet: rel-13-shutdown -->
+```python
+# Good (FastAPI on uvicorn, Kubernetes). Budget inside terminationGracePeriodSeconds = 30:
+# preStop 5 s + HTTP drain 10 s (uvicorn --timeout-graceful-shutdown 10) + consumer drain 10 s + 5 s margin.
+PRESTOP_S, CONSUMER_DRAIN_S = 5, 10
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    app.state.draining = False
+    app.state.stop = asyncio.Event()
+    app.state.http = httpx.AsyncClient(timeout=DEFAULT_TIMEOUT)
+    consumer = asyncio.create_task(run_consumer(app.state.stop))
+    try:
+        yield
+    finally:                                          # runs after uvicorn has drained HTTP
+        app.state.stop.set()                          # normally already set by the preStop hook
+        try:
+            async with asyncio.timeout(CONSUMER_DRAIN_S):
+                await consumer                        # on timeout the consumer task is cancelled too
+        except TimeoutError:
+            log.warning("consumer drain timed out; its message will be redelivered")
+        finally:
+            await app.state.http.aclose()
+
+app = FastAPI(lifespan=lifespan)
+
+@app.get("/internal/prestop", include_in_schema=False)   # the pod's preStop httpGet hook; not routed publicly
+async def prestop(request: Request) -> Response:
+    request.app.state.draining = True                 # /readyz answers 503 from now on
+    request.app.state.stop.set()                      # the consumer stops pulling, finishes its message
+    await asyncio.sleep(PRESTOP_S)                    # load balancers stop routing before SIGTERM arrives
+    return Response(status_code=204)
 ```
 ```csharp
 builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(20)); // default 30 s
 // BackgroundService: honour stoppingToken, finish the current item, do not start a new one.
 ```
-Set the drain timeout below `terminationGracePeriodSeconds`, and add a short preStop delay so the load
-balancer stops routing before the server stops accepting. Details in
+Readiness has to flip at the start of termination, in the preStop hook, because once SIGTERM arrives uvicorn
+closes its listener and runs lifespan shutdown only after the drain. Keep preStop, the HTTP drain and the
+consumer drain together under `terminationGracePeriodSeconds`. Details in
 [health-and-rollouts.md](health-and-rollouts.md).
 
 **Enforced by:** review; a test or local run that sends SIGTERM mid-request.

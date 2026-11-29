@@ -1,6 +1,6 @@
 # EF Core
 
-Last verified: 2026-11-28. Assumes EF Core 10.0.x on .NET 10, Npgsql.EntityFrameworkCore.PostgreSQL 10.0.x
+Last verified: 2026-11-29. Assumes EF Core 10.0.x on .NET 10, Npgsql.EntityFrameworkCore.PostgreSQL 10.0.x
 (SQL Server equivalents noted where they differ). The query shapes below were checked by reading the
 SQL EF generated (`ToQueryString()`) with the Npgsql provider.
 
@@ -41,12 +41,14 @@ if (after is not null)
 
 var rows = await query
     .OrderByDescending(o => o.PlacedAt).ThenByDescending(o => o.Id)
-    .Take(Math.Min(pageSize, MaxPageSize) + 1)          // one extra row tells you whether there is a next page
+    .Take(Math.Clamp(pageSize, 1, MaxPageSize) + 1)     // one extra row tells you whether there is a next page
     .Select(o => new OrderSummary(o.Id, o.PlacedAt, o.Status, o.Lines.Count, o.Lines.Sum(l => l.Quantity * l.UnitPrice)))
     .ToListAsync(cancellationToken);
 ```
 The good version compiles to a single `SELECT ... ORDER BY "PlacedAt" DESC, "Id" DESC LIMIT @p` with
-the line count and total as correlated subqueries. Back it with an index on
+the line count and total as correlated subqueries. Clamp rather than `Math.Min`: a negative `pageSize`
+becomes `LIMIT -4`, which Postgres rejects with a 500. Better still, reject it at the boundary with a 400
+(API-5) and keep the clamp as the backstop. Back it with an index on
 `(TenantId, CustomerId, PlacedAt DESC, Id DESC)` (DATA-5).
 
 **Enforced by:** review; the generated SQL is the evidence.
@@ -192,9 +194,11 @@ public sealed class ShopDbContext(DbContextOptions<ShopDbContext> options, ITena
 // Admin path, deliberately: db.Orders.IgnoreQueryFilters(["SoftDelete"])
 ```
 The architecture test in `templates/dotnet/ArchitectureTests.cs` fails when any entity with a
-`TenantId` column lacks a tenant filter, and when any entity without one is not listed as global. A
-required navigation to a filtered entity can silently drop parent rows (EF uses an inner join); make
-such navigations optional or filter both sides.
+`TenantId` column lacks a tenant filter, and when any entity without one is not listed as global. It
+proves a filter exists, not that it restricts rows; the two-tenant test below proves that. In an
+inheritance hierarchy, declare the filter on the root type (EF throws for a derived type); derived
+types inherit it. A required navigation to a filtered entity can silently drop parent rows (EF uses an
+inner join); make such navigations optional or filter both sides.
 
 **Enforced by:** the architecture test; a test where tenant B queries tenant A's row and gets nothing.
 
@@ -207,8 +211,8 @@ the boundary.
 
 ### NET-16 · MUST · Test persistence against the real engine in a container, never the in-memory provider
 **Why:** The EF in-memory provider has no transactions, no constraints, no SQL translation and
-case-sensitive string comparison regardless of collation. One internal codebase tested persistence on
-it and passed tests that the real database failed; another used Testcontainers and caught them.
+case-sensitive string comparison regardless of collation, so tests pass on queries and writes the real
+database rejects or answers differently. The EF Core team itself recommends against it for testing.
 SQLite in place of Postgres or SQL Server has the same problem with fewer symptoms (TST-4).
 
 **Bad / good:**

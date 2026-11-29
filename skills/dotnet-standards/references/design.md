@@ -1,6 +1,6 @@
 # .NET design
 
-Last verified: 2026-11-28. Assumes C# 14 on .NET 10. MediatR 13+, AutoMapper 15+ and
+Last verified: 2026-11-29. Assumes C# 14 on .NET 10. MediatR 13+, AutoMapper 15+ and
 FluentAssertions 8+ licence status as of that date.
 
 Module design principles (deep modules, real seams, no imposed templates) are in `designing-modules`,
@@ -17,8 +17,9 @@ defaults.
 ---
 
 ### NET-17 · SHOULD · Seal classes by default; use records for DTOs and value objects; return read-only collections
-**Why:** An unsealed class is an inheritance contract you never designed, and the JIT can't devirtualize
-calls to it. Mutable DTO classes get modified after validation. Returning `List<T>` lets a caller
+**Why:** An unsealed class is an inheritance contract you never designed. Sealing also lets the JIT
+devirtualize calls and simplify type checks and casts without relying on the guarded devirtualization
+that dynamic PGO does at run time. Mutable DTO classes get modified after validation. Returning `List<T>` lets a caller
 mutate your internal state or depend on the concrete type, which freezes your implementation (DES-6).
 
 **Bad / good:**
@@ -39,7 +40,8 @@ framework requires it (EF Core lazy-loading proxies, which this pack bans anyway
 libraries, which TST-2 says to avoid for owned code).
 
 **Source:** Framework Design Guidelines, "Designing for Extensibility",
-https://learn.microsoft.com/dotnet/standard/design-guidelines/designing-for-extensibility ;
+https://learn.microsoft.com/dotnet/standard/design-guidelines/designing-for-extensibility ; CA1852 ("sealing types
+can improve performance"), https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca1852 ;
 Records, https://learn.microsoft.com/dotnet/csharp/fundamentals/types/records
 
 ---

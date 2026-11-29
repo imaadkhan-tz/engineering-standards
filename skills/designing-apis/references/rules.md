@@ -1,6 +1,6 @@
 # API design rules: full entries
 
-Last verified: 2026-11-28. Assumes Python 3.12+, FastAPI with Pydantic 2.11+, .NET 10 (ASP.NET Core),
+Last verified: 2026-11-29. Assumes Python 3.12+, FastAPI with Pydantic 2.11+, .NET 10 (ASP.NET Core),
 oasdiff 1.x, Spectral, and the IETF drafts named below at the versions cited.
 
 ## Contents
@@ -93,6 +93,7 @@ and without a key the customer is charged twice, the email goes out twice, the t
 `POST` is not idempotent by definition (RFC 9110); the key makes it safe to retry.
 
 **Bad / good:**
+<!-- snippet: api-3-idempotency-header -->
 ```python
 # Bad: "dedupe" by looking for a recent similar payment. Races, false positives, no replayed response.
 
@@ -101,16 +102,20 @@ and without a key the customer is charged twice, the email goes out twice, the t
 async def create_payment(
     body: CreatePayment,
     principal: Principal = Depends(authenticate),
-    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=255),
+    session: AsyncSession = Depends(db_session),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=255),
 ) -> Response:
+    if not idempotency_key:          # a required Header(...) would make FastAPI answer 422, not 400
+        raise IdempotencyKeyRequired()                   # 400, code idempotency_key_required
     return await idempotent(
+        session,
         scope=(principal.account_id, "POST /v1/payments"),
         key=idempotency_key,
         fingerprint=fingerprint(body),
         run=lambda tx: payments.create(tx, principal, body),
     )
 ```
-Rules of the protocol: replay returns the stored status and body; same key with a different payload is
+Rules of the protocol: replay returns the stored status, headers and body; same key with a different payload is
 `422`; same key while the first request is still running is `409`; a missing key on an endpoint that
 requires one is `400`. Keep keys at least as long as clients retry; Stripe documents that v1 keys may be
 pruned once they are at least 24 hours old. Storage schema, concurrency and calls to external systems are
@@ -393,34 +398,45 @@ without a timestamp can be replayed forever. And every real delivery system retr
 assume exactly-once process the same "payment succeeded" twice.
 
 **Bad / good:**
+<!-- snippet: api-11-webhook-verify -->
 ```python
 # Receiving: verify before parsing, in constant time, with a tolerance window, then dedupe by event id.
 def verify(secret: bytes, msg_id: str, timestamp: str, body: bytes, signatures: str) -> None:
-    sent = int(timestamp)
+    try:
+        sent = int(timestamp)
+    except ValueError:
+        raise InvalidSignature("malformed timestamp") from None   # a 401, never a 500
     if abs(time.time() - sent) > TOLERANCE_SECONDS:            # e.g. 300
         raise InvalidSignature("timestamp outside tolerance")
     signed = f"{msg_id}.{timestamp}.".encode() + body
-    expected = base64.b64encode(hmac.new(secret, signed, hashlib.sha256).digest()).decode()
-    if not any(hmac.compare_digest(expected, s.removeprefix("v1,"))
-               for s in signatures.split()):
-        raise InvalidSignature("no matching signature")
+    expected = base64.b64encode(hmac.new(secret, signed, hashlib.sha256).digest())
+    for entry in signatures.split():                            # several during secret rotation
+        version, _, sig = entry.partition(",")
+        if version == "v1" and hmac.compare_digest(expected, sig.encode()):   # bytes: no TypeError on non-ASCII
+            return
+    raise InvalidSignature("no matching v1 signature")
 
-async def receive(request: Request) -> Response:
+async def receive(request: Request, session: AsyncSession = Depends(db_session)) -> Response:
     body = await request.body()                                 # raw bytes, before JSON parsing
-    verify(SECRET, request.headers["webhook-id"], request.headers["webhook-timestamp"], body,
-           request.headers["webhook-signature"])
-    if await inbox.seen(request.headers["webhook-id"]):         # unique constraint, not a read-then-write
-        return Response(status_code=204)
-    await inbox.enqueue(request.headers["webhook-id"], body)    # process asynchronously
-    return Response(status_code=204)                            # acknowledge fast
+    h = request.headers
+    verify(SECRET, h.get("webhook-id", ""), h.get("webhook-timestamp", ""), body, h.get("webhook-signature", ""))
+    async with session.begin():                                 # one statement: the unique key decides
+        await session.execute(
+            insert(WebhookInbox).values(id=h["webhook-id"], body=body).on_conflict_do_nothing()
+        )                                                       # a duplicate inserts nothing
+    return Response(status_code=204)                            # acknowledge fast; a worker drains the inbox
 ```
 When sending: use the Standard Webhooks shape (`webhook-id`, `webhook-timestamp`, `webhook-signature`,
 HMAC-SHA256 over `id.timestamp.body`), retry with backoff over hours to days, allow several active
 secrets during rotation, and do not promise ordering. Consumers that need current state should fetch the
 resource rather than trusting event order.
 
-**Enforced by:** tests for bad signature, stale timestamp and duplicate id; ruff `S` rules do not catch `==`
-on secrets, so review.
+Checking for the id and then enqueueing is a read-then-write: two concurrent deliveries both pass the check,
+and a crash between the two calls loses the event. The insert with `ON CONFLICT DO NOTHING` stores the body
+and claims the id in one statement.
+
+**Enforced by:** tests for bad signature, unversioned or non-ASCII signature, malformed and stale timestamp, and
+duplicate id; ruff `S` rules do not catch `==` on secrets, so review.
 
 **Doesn't apply when:** the transport already authenticates both ends and guarantees exactly-once
 semantics end to end. In practice, this almost never holds for HTTP webhooks.

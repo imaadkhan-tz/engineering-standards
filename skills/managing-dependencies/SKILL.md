@@ -82,6 +82,7 @@ Ordered by impact. Full entries are in [references/rules.md](references/rules.md
 - `${{ github.event.pull_request.title }}` (or any event field) interpolated into a `run:` script.
 - `NUGET_API_KEY` or `PYPI_TOKEN` stored as a long-lived secret.
 - `ignore-vulns` / `NoWarn NU1903` with no reason and no expiry.
+- `pip-audit` with no `-r` (it audits its own environment), or `uv export` piped to `pip-audit --disable-pip` without `--no-emit-project` (the hashless `-e .` fails every run).
 - A major version bump of FluentAssertions, MediatR, AutoMapper or any package whose licence you haven't re-read.
 
 ## Evidence required

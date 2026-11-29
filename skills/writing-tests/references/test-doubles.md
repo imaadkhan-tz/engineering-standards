@@ -148,7 +148,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         });
     }
 
-    public override async ValueTask DisposeAsync() { await _db.DisposeAsync(); await base.DisposeAsync(); }
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();   // stop the host first, while its database is still up
+        await _db.DisposeAsync();
+    }
 }
 
 public sealed class RefundTests(ApiFactory factory) : IClassFixture<ApiFactory>

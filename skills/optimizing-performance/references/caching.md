@@ -1,6 +1,6 @@
 # Caching without new bugs
 
-Last verified: 2026-11-28.
+Last verified: 2026-11-29.
 
 ## Contents
 - Before adding a cache
@@ -66,29 +66,41 @@ When a hot key expires, every concurrent request misses and recomputes. Options,
    (the memcache approach at Facebook).
 
 In-process single-flight in asyncio:
+<!-- snippet: single-flight -->
 ```python
+import asyncio
+from collections.abc import Awaitable, Callable
+
 class SingleFlight[K, V]:
+    """Concurrent callers for one key share one computation."""
+
     def __init__(self) -> None:
         self._inflight: dict[K, asyncio.Future[V]] = {}
 
     async def do(self, key: K, fn: Callable[[], Awaitable[V]]) -> V:
-        if (fut := self._inflight.get(key)) is not None:
-            return await asyncio.shield(fut)
-        fut = asyncio.get_running_loop().create_future()
-        self._inflight[key] = fut
-        try:
-            result = await fn()
-            fut.set_result(result)
-            return result
-        except BaseException as exc:
-            fut.set_exception(exc)
-            raise
-        finally:
-            del self._inflight[key]           # never let the dict grow (PERF-7)
+        task = self._inflight.get(key)
+        if task is None:
+            task = asyncio.ensure_future(fn())        # a task owned by no caller
+            self._inflight[key] = task
+            task.add_done_callback(lambda done: self._forget(key, done))
+        # Every caller, the first included, waits through a shield: cancelling one caller ends only
+        # its own wait, never the shared computation the others are waiting for.
+        return await asyncio.shield(task)
+
+    def _forget(self, key: K, done: asyncio.Future[V]) -> None:
+        if self._inflight.get(key) is done:
+            del self._inflight[key]                   # never let the dict grow (PERF-7)
+        if not done.cancelled():
+            done.exception()  # mark it retrieved: waiters still get it; with none left, nobody needs it
 ```
-Single-flight is per process. Across instances, use a short lock in the shared cache (`SET key NX PX 5000`) or
-stale-while-revalidate. In .NET, `HybridCache` (Microsoft.Extensions.Caching.Hybrid) provides per-process
-stampede protection plus a distributed second level.
+Running `fn` inline in the first caller's task looks simpler, but then cancelling that caller (a client
+disconnect, its own timeout) cancels the computation and hands `CancelledError` to every healthy waiter.
+Because no caller can cancel the shared task, `fn` needs its own deadline (CONC-5).
+
+Single-flight is per process. Across instances, use a short lock in the shared cache under its own key
+(`SET lock:{key} <token> NX PX 5000`, released with a compare-and-delete script so only the holder of the
+token deletes it) or stale-while-revalidate. In .NET, `HybridCache` (Microsoft.Extensions.Caching.Hybrid)
+provides per-process stampede protection plus a distributed second level.
 
 ## Negative caching and errors
 

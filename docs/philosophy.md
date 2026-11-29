@@ -2,7 +2,7 @@
 
 ## Agents amplify whatever practice already exists
 
-Coding agents are fast and capable, and they are reliably bad in the same handful of ways. They add
+Coding agents are fast and capable, and they tend to fail in the same handful of ways. They add
 scope nobody asked for. They catch everything and carry on. They write tests that check their own
 mocks. They report "should work" without running anything. They add code instead of reusing it. And
 they make a confident fix for the wrong root cause.

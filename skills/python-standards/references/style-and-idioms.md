@@ -1,6 +1,6 @@
 # Style and idioms
 
-Last verified: 2026-11-28. Assumes Python 3.12–3.15, ruff 0.17 (every family below checked with
+Last verified: 2026-11-29. Assumes Python 3.12–3.15, ruff 0.17 (every family below checked with
 `ruff linter`), attrs 25.x, Pydantic 2.14.
 
 ## Contents
@@ -39,20 +39,27 @@ configuration errors until the first request. Agents produce this constantly: `c
 # Bad: app/db.py
 engine = create_async_engine(os.environ["DATABASE_URL"])   # KeyError on import in every test
 http = httpx.AsyncClient()                                  # never closed; bound to no event loop
-
-# Good: construct in one place at startup, pass explicitly
+```
+<!-- snippet: py-8-lifespan -->
+```python
+# Good: construct in one place at startup, pass explicitly (Settings and load_settings: PY-19)
 def build_engine(settings: Settings) -> AsyncEngine:
-    return create_async_engine(str(settings.database_url), pool_size=settings.db_pool_size)
+    return create_async_engine(settings.database_url.get_secret_value(),
+                               pool_size=settings.db_pool_size)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    settings = Settings()                       # validated once; fails fast on bad config
+    settings = load_settings()                  # validated once; fails fast on bad config
     engine = build_engine(settings)
-    async with httpx.AsyncClient(timeout=settings.http_timeout) as http:
-        app.state.deps = Deps(engine=engine, http=http, settings=settings)
-        yield
-    await engine.dispose()
+    try:
+        async with httpx.AsyncClient(timeout=settings.http_timeout_seconds) as http:
+            app.state.deps = Deps(engine=engine, http=http, settings=settings)
+            yield
+    finally:
+        await engine.dispose()                  # also when a later startup step raises
 ```
+`str(settings.database_url)` would pass `'**********'` to the engine; unwrap the secret only at the
+call that needs it. With more than two resources, an `AsyncExitStack` keeps the cleanup in order.
 Module level is for constants, compiled regexes, `logging.getLogger(__name__)`, type definitions and
 pure, cheap objects such as a Pydantic `TypeAdapter`.
 
@@ -230,5 +237,6 @@ what was opened.
 - `lazy import x` (PEP 810) defers a module's import to first use. Use it for CLI start-up time and
   heavy optional dependencies. It does not make import-time side effects acceptable (PY-8), and it
   moves an `ImportError` from start-up to first use, so keep critical imports eager.
-- UTF-8 is the default text encoding (PEP 686), so the `encoding=` note above becomes unnecessary
-  once the floor is 3.15.
+- UTF-8 mode is on by default (PEP 686), so the `encoding=` note above is mostly unnecessary once
+  the floor is 3.15. UTF-8 mode can still be turned off (`PYTHONUTF8=0`, `-X utf8=0`), so keep an
+  explicit `encoding="utf-8"` in libraries and wherever a file format requires UTF-8.

@@ -75,7 +75,7 @@ Ordered by impact. Full entries are in [references/rules.md](references/rules.md
 | Excuse | Reality |
 |---|---|
 | "The library has a sensible default timeout." | `requests` has none. .NET `HttpClient` waits 100 s. aiohttp waits 5 minutes. A default chosen by someone who has never seen your SLO is not a decision. |
-| "Retrying makes it more reliable." | During an outage retries multiply load on the thing that is already failing. Three retries at each of five layers is 243x the load. Retries help only for transient faults, at one layer, under a budget. |
+| "Retrying makes it more reliable." | During an outage retries multiply load on the thing that is already failing. Three attempts at each of five layers is 243x the load. Retries help only for transient faults, at one layer, under a budget. |
 | "It's a POST but it will almost never be retried." | It will be retried exactly when the network is flaky, and the first attempt may have succeeded. That is how customers get charged twice. Key it or don't retry it. |
 | "The queue absorbs bursts." | An unbounded queue turns a burst into an outage: latency grows until every queued item has already timed out at the caller, and the backlog takes hours to drain. Bound it and reject. |
 | "If the database is down, readiness should fail." | Then every instance fails at once and the load balancer has nothing to route to. Readiness reports this instance, not a shared dependency. |
@@ -94,6 +94,9 @@ Ordered by impact. Full entries are in [references/rules.md](references/rules.md
 - `asyncio.Queue()` with no `maxsize`; `Channel.CreateUnbounded`; a list used as a work buffer.
 - A readiness check that queries the shared database or a third-party API.
 - `session.commit()` followed by `publisher.publish(` (dual write).
+- Several outbox relays sharing rows with `SKIP LOCKED` while consumers need per-key order; a relay transaction open across the publish.
+- A readiness flag flipped in lifespan shutdown (it runs after the HTTP drain), or drain timeouts that add up past the grace period.
+- A charge keyed on the order rather than on a persisted payment attempt.
 - A new table, bucket or directory with no retention or purge job.
 - A flag check with no owner or expiry recorded where flags are defined.
 - `Database.Migrate()` or a destructive schema change in the same deploy as the code that needs it.

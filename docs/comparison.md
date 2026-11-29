@@ -8,14 +8,14 @@ Honest notes on the collections this plugin learned from. All of them are worth 
 | Languages | Python deep, .NET | TypeScript examples | language-neutral | mostly TypeScript | varies, strong modern-Python plugin |
 | Enforcement | hooks (test guard, slop scan, lint feedback, stop gate, destructive-command guard) plus reviewer agents | prose plus review subagents | strong prose enforcement (Iron Laws, rationalisation tables), SessionStart bootstrap | prose plus personas | validator for the collection itself |
 | Ops depth (reliability, observability, data, migrations) | yes | little | little | some | security only |
-| Evals | `claude plugin eval` cases per skill | none in repo | pressure-tested skills | three-tier evals in CI | validator, trophy case |
+| Evals | `claude plugin eval` near-miss cases for every model-invoked skill (none yet for the user-only commands or for routing between skills) | none in repo | pressure-tested skills | three-tier evals in CI | validator, trophy case |
 
 What we took from each:
 - **Pocock:** the writing craft, the grill, the deletion test and the "one adapter is a hypothetical
   seam" heuristic.
 - **superpowers:** rationalisation tables, claim-to-evidence tables, and the SessionStart injection
   that survives compaction.
-- **Addy Osmani:** the per-skill anatomy and routing-collision evals.
+- **Addy Osmani:** the per-skill anatomy, and the idea of routing-collision evals (not built here yet).
 - **Trail of Bits and Sentry:** confidence-gated review, "zero findings is acceptable", and a repository
   validator.
 - **Anthropic's official plugins:** validating every review finding before reporting it.

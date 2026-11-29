@@ -64,13 +64,23 @@ var psi = new ProcessStartInfo("convert") { ArgumentList = { "--", inputPath, ou
 - Emails and PDFs are HTML too: escape there as well.
 
 ## File paths, uploads and archives
-- Never join input into a path and trust it. Resolve, then check containment:
-  ```python
-  target = (BASE_DIR / user_name).resolve()
-  if not target.is_relative_to(BASE_DIR.resolve()):
-      raise InvalidPath(user_name)
-  ```
-  Better: store uploads under a generated key (UUID) and keep the original name only as metadata.
+- Never join input into a path and trust it. Resolve (which follows symlinks), then check containment, and when the
+  caller names a file, refuse the base directory itself: `""` and `"."` resolve to it and pass `is_relative_to`.
+
+<!-- snippet: sec-3-safe-path -->
+```python
+from pathlib import Path
+
+class InvalidPath(ValueError): ...
+
+def resolve_inside(base: Path, user_name: str) -> Path:
+    root = base.resolve()
+    target = (root / user_name).resolve()     # an absolute user_name replaces root entirely
+    if target == root or not target.is_relative_to(root):
+        raise InvalidPath(user_name)
+    return target
+```
+- Better: store uploads under a generated key (UUID) and keep the original name only as metadata.
 - Check upload type by content (magic bytes), not by the extension or `Content-Type` header; cap size while streaming.
 - Archives: zip and tar entries can contain `../` paths, absolute paths and symlinks ("zip slip"). For tar, use
   `tarfile.extractall(path, filter="data")` (Python 3.12+; the default from 3.14). For zip, validate each member's

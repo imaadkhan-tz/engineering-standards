@@ -1,6 +1,6 @@
 # Timeouts, deadlines, retries and idempotency
 
-Last verified: 2026-11-28. Assumes Python 3.12+, httpx 0.28+, stamina 26.x, .NET 10,
+Last verified: 2026-11-29. Assumes Python 3.12+, httpx 0.28+, stamina 26.x, .NET 10,
 Microsoft.Extensions.Http.Resilience (Polly v8 underneath).
 
 ## Contents
@@ -53,6 +53,7 @@ A timeout per hop is not enough. If the edge gives a request 2 s and each of thr
 timeout, the bottom hop keeps working long after the user has gone. Pass the remaining budget down and stop
 work that has no time left.
 
+<!-- snippet: rel-1-deadline-header -->
 ```python
 @dataclass(frozen=True, slots=True)
 class Deadline:
@@ -68,14 +69,21 @@ class Deadline:
             raise DeadlineExceeded()
         return min(left, cap) if cap is not None else left
 
-# At the edge: derive from the route's budget (or an incoming header from a trusted caller).
-deadline = Deadline.within(ROUTE_BUDGET_S)
-# Before each hop: pass the remainder down, minus a margin for your own work.
-headers = {"x-request-timeout-ms": str(int((deadline.remaining() - 0.05) * 1000))}
+    def downstream_header(self, margin: float = 0.05) -> dict[str, str]:
+        """The budget for the next hop: what is left minus a margin for our own work."""
+        budget_ms = int((self.remaining() - margin) * 1000)
+        if budget_ms <= 0:                 # less than the margin left: don't send "-30", fail now
+            raise DeadlineExceeded()
+        return {"x-request-timeout-ms": str(budget_ms)}
+
+# At the edge: deadline = Deadline.within(ROUTE_BUDGET_S), or a trusted caller's header, capped.
+# Before each hop: await client.get(url, headers=deadline.downstream_header())
 ```
 Use gRPC deadlines where you use gRPC; they propagate natively. In ASP.NET Core, `HttpContext.RequestAborted`
 fires on client disconnect; add `CancelAfter` on a linked token source for the budget, and flow that token
-through every call (CONC-5). Never trust a deadline header from an untrusted client without capping it.
+through every call (CONC-5). Never trust a deadline header from an untrusted client without capping it, and
+parse an incoming one defensively: a non-number is ignored (use the route budget), zero or less means the
+caller has already given up.
 
 ## The retry decision table
 
@@ -131,8 +139,9 @@ the nearest built-in equivalent.
 
 ## Idempotency keys on outbound calls
 
-- Derive the key from the business operation (`order-{id}-charge`), or generate it once and persist it with
-  the record before the first attempt. Either way it survives process restarts and queue redelivery.
+- Derive the key from a record committed before the first attempt (`payment-attempt-{id}`), one record per
+  logical attempt. It survives process restarts and queue redelivery, and a deliberate new attempt (another
+  card after a decline) gets a new key instead of replaying the old outcome.
 - Send the same key with the same parameters on every attempt. Changing the amount under the same key is a
   different operation and providers reject it.
 - Know the provider's retention: Stripe may prune keys once they are at least 24 hours old, so a retry days

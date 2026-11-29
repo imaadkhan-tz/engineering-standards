@@ -6,13 +6,14 @@ are for any agent or person changing it. `CLAUDE.md` is a symlink to this file.
 ## Commands
 - `make check`: validate every skill, agent, hook and manifest (`tools/validate.py`). Must pass before commit.
 - `make test`: unit tests for the hook scripts (`tests/hooks`, stdlib `unittest`, no installs).
+- `make snippets`: executes every `<!-- snippet: id -->` code block in the references through `tests/snippets` (needs uv). `make check` fails if an anchored snippet has no test.
 - `make evals`: run `claude plugin eval` against `evals/` (costs model calls; run before a release).
 - `claude plugin validate .`: Claude Code's own manifest and frontmatter check.
 
 ## Layout
 - `core/CORE.md`: injected into every session by `hooks/scripts/session_start.py`. Hard cap 60 lines.
 - `skills/<name>/SKILL.md`: one skill per folder; deep material in `skills/<name>/references/*.md`, one level deep.
-- `agents/*.md`: reviewer subagents. Read-only unless the file says otherwise.
+- `agents/*.md`: reviewer subagents. They do not modify files unless the file says otherwise.
 - `hooks/`: `hooks.json` plus Python stdlib scripts. No third-party imports, ever.
 - `templates/`: files `/standards:setup` copies into a project.
 - `evals/<case>/`: `prompt.md` + `graders/*.md`, run by `claude plugin eval`.
@@ -36,6 +37,10 @@ Every rule in a skill's references uses this shape:
 - Quote sources only after checking the primary text. Paraphrase CC BY-SA material
   (Trail of Bits); never copy it.
 - Record "Last verified: YYYY-MM-DD" and assumed versions at the top of every language reference.
+- A rule with no public source says `**Source:** House policy — <reason>`; a rule with no meaningful code
+  pair says `**Bad / good:** n/a — <reason>`. `make check` rejects empty or unlinked sources otherwise.
+- A runnable Python example gets a `<!-- snippet: <id> -->` line before its fence and a test in
+  `tests/snippets/` that asserts what the prose promises.
 
 ## What a SKILL.md must have
 Frontmatter:
@@ -66,6 +71,6 @@ Body, in this order, under 300 lines:
 - No company-specific conventions in this repo. Those go in an overlay (`docs/overlays.md`).
 
 ## Before committing
-- `make check` and `make test` pass.
+- `make check`, `make test` and `make snippets` pass.
 - If you changed a skill's behaviour, add or update its eval case. Graders judge files (`{ source: file, path }`) or the final message; `target: files` is only the list of created paths, and llm judges on `trace` see a window that hook events fill.
 - Bump `version` in `.claude-plugin/plugin.json` (semver) and add a `CHANGELOG.md` line.

@@ -51,8 +51,9 @@ in application projects.
   `Task.Delay`.
 - In minimal APIs and controllers, bind a `CancellationToken` parameter; it is `HttpContext.RequestAborted`.
 - Catch `OperationCanceledException` only to stop cleanly; never convert it into a 500 or a "failed" result
-  (ERR-8). Filter with `when (ct.IsCancellationRequested)` to distinguish your cancellation from a timeout
-  inside a callee.
+  (ERR-8). An `HttpClient` timeout or a linked-token timeout inside a callee is an `OperationCanceledException`
+  too, so tell them apart by your token, not the type: `when (ct.IsCancellationRequested)` is your
+  cancellation, `when (!ct.IsCancellationRequested)` is a failure to handle (see `ReceiptWorker` below).
 - Don't pass the request token into work that must complete regardless of the client (committing a payment
   you already initiated); use its own timeout and say why.
 
@@ -92,16 +93,19 @@ public sealed class ReceiptWorker(Channel<ReceiptJob> channel, IServiceScopeFact
             {
                 await sender.SendAsync(job.OrderId, stoppingToken);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
-                logger.ReceiptFailed(job.OrderId, ex);   // [LoggerMessage]; the loop survives one bad job
+                // [LoggerMessage]; the loop survives one bad job, including an HttpClient timeout,
+                // which is a TaskCanceledException too. Only the host's own shutdown escapes.
+                logger.ReceiptFailed(job.OrderId, ex);
             }
         }
     }
 }
 ```
 - An unhandled exception in `ExecuteAsync` stops the host by default (`BackgroundServiceExceptionBehavior.StopHost`
-  since .NET 6). Catch per item, not around the loop.
+  since .NET 6). Catch per item, not around the loop, and filter on the token, not the exception type:
+  `when (ex is not OperationCanceledException)` lets a callee's timeout escape and stop the host.
 - `ExecuteAsync` runs synchronously until its first `await`; don't do blocking work before it, or startup hangs.
 - An in-memory channel loses its contents on restart. Use the outbox and a broker for anything that must
   survive (REL-8).

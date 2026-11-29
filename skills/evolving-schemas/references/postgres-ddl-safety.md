@@ -1,6 +1,6 @@
 # Postgres DDL safety
 
-Last verified: 2026-11-28. Assumes PostgreSQL 15+; PG18 changes noted. squawk rule names from squawkhq.com.
+Last verified: 2026-11-29 (PRIMARY KEY USING INDEX scan checked on PostgreSQL 16). Assumes PostgreSQL 15+; PG18 changes noted. squawk rule names from squawkhq.com.
 
 ## Contents
 - Why a fast statement causes an outage: the lock queue
@@ -42,7 +42,7 @@ lock. Both scale with table size.
 | `ALTER COLUMN ... TYPE` | ACCESS EXCLUSIVE | rewrite and index rebuild, unless binary-coercible (`varchar(n)` to `text`, raising a `varchar` limit) | New column plus expand/contract | `changing-column-type` |
 | `ADD CONSTRAINT ... FOREIGN KEY` | SHARE ROW EXCLUSIVE on both tables (blocks writes) | scan | `... NOT VALID`, then `VALIDATE CONSTRAINT` (SHARE UPDATE EXCLUSIVE; writes continue) | `adding-foreign-key-constraint`, `constraint-missing-not-valid` |
 | `ADD CONSTRAINT ... CHECK` | ACCESS EXCLUSIVE | scan | `NOT VALID`, then `VALIDATE` | `constraint-missing-not-valid` |
-| `ADD CONSTRAINT ... UNIQUE` / `PRIMARY KEY` | ACCESS EXCLUSIVE | index build under lock | `CREATE UNIQUE INDEX CONCURRENTLY ix ...`; `ADD CONSTRAINT c UNIQUE USING INDEX ix` | `disallowed-unique-constraint` |
+| `ADD CONSTRAINT ... UNIQUE` / `PRIMARY KEY` | ACCESS EXCLUSIVE | index build under lock; `PRIMARY KEY` also scans to set `NOT NULL` | `CREATE UNIQUE INDEX CONCURRENTLY ix ...`; `ADD CONSTRAINT c UNIQUE USING INDEX ix`. For `PRIMARY KEY ... USING INDEX ix`, first make the columns provably not null (the `SET NOT NULL` row above), or it scans the table under the lock | `disallowed-unique-constraint` |
 | `CREATE INDEX` | SHARE (blocks writes) | scan | `CREATE INDEX CONCURRENTLY`, outside a transaction | `require-concurrent-index-creation`, `ban-concurrent-index-creation-in-transaction` |
 | `DROP INDEX` | ACCESS EXCLUSIVE | none | `DROP INDEX CONCURRENTLY` | `require-concurrent-index-deletion` |
 | `REINDEX` | blocks writes | rebuild | `REINDEX ... CONCURRENTLY` (PG12+) | `require-concurrent-reindex` |

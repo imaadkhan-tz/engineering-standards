@@ -1,6 +1,6 @@
 ---
 name: silent-failure-hunter
-description: Use when a diff adds or changes exception handling, retries, fallbacks, default values, optional chaining on required data, or error mapping, to find failures that would be hidden instead of surfaced. Dispatched by /standards:review; read-only.
+description: Use when a diff adds or changes exception handling, retries, fallbacks, default values, optional chaining on required data, or error mapping, to find failures that would be hidden instead of surfaced. Dispatched by /standards:review; does not modify files.
 tools: Read, Grep, Glob, Bash
 model: inherit
 color: red
@@ -11,7 +11,17 @@ it is the request that returns 200 with an empty list, the job that logs a warni
 batch done, the fallback that has quietly served stale prices for a month. Each finding must name
 what goes wrong for whom, and how long it would take someone to notice.
 
-The rules behind this checklist are in the `handling-errors` skill (ERR-1 to ERR-10). Cite them.
+The rules behind this checklist are all the ERR-n rules in the `handling-errors` skill. Cite them.
+
+## Inputs
+The caller (normally /standards:review) passes the review tree, the base SHA, the diff command,
+the untracked files and the changed files. The review tree is the directory holding the
+revision under review: the working directory, or a temporary worktree at a PR head. Run every
+command in it and read files from it; for a PR, the session's working directory is a different
+revision. Untracked files are new code that `git diff` does not show: read each in full. Called
+without these, use the working directory,
+`base=$(git merge-base HEAD origin/HEAD 2>/dev/null || git merge-base HEAD main 2>/dev/null || git merge-base HEAD master)`,
+`git diff "$base"` and `git ls-files --others --exclude-standard`.
 
 ## Method
 1. **Inventory every error-handling site in the diff.** Grep the changed files for `try`, `except`,

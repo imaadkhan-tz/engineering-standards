@@ -1,8 +1,9 @@
 # FastAPI and Pydantic in production
 
-Last verified: 2026-11-28. Assumes FastAPI 0.165 (≥ 0.121 for `Depends(scope=...)`), Pydantic 2.14
+Last verified: 2026-11-29. Assumes FastAPI 0.165 (≥ 0.121 for `Depends(scope=...)`), Pydantic 2.14
 (≥ 2.11 for `validate_by_name`/`serialize_by_alias`), pydantic-settings 2.16, Starlette and uvicorn
-current. Every snippet below was run against these versions.
+current. Snippets marked `<!-- snippet: ... -->` are executed by `make snippets` against these
+versions; the rest are excerpts that assume the surrounding app.
 
 ## Contents
 - PY-1 Pydantic v2 APIs only
@@ -39,27 +40,36 @@ class CreateOrder(BaseModel):
     def strip(cls, v): return v.strip()
 
 payload = order.dict()
-
+```
+<!-- snippet: py-1-create-order -->
+```python
 # Good (v2)
+from typing import Annotated, Self
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
 class CreateOrder(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     customer_ref: Annotated[str, Field(min_length=1, max_length=64)]
     lines: Annotated[list[OrderLineIn], Field(min_length=1, max_length=100)]
 
-    @field_validator("customer_ref")
+    @field_validator("customer_ref", mode="before")   # v1's pre=True: runs before min_length
     @classmethod
-    def strip_ref(cls, value: str) -> str:
-        return value.strip()
+    def strip_ref(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def unique_skus(self) -> Self:
         if len({line.sku for line in self.lines}) != len(self.lines):
             raise ValueError("duplicate sku in lines")
         return self
-
-payload = order.model_dump(mode="json")
 ```
+A `@field_validator` in its default `mode="after"` runs after the field's own constraints, so a
+`.strip()` there turns `" "` into `""` after `min_length=1` has already passed. Normalise in
+`mode="before"`, as above; for plain stripping, `StringConstraints(strip_whitespace=True,
+min_length=1, max_length=64)` does the same declaratively.
+
 Map of the renames: `.dict()` → `.model_dump()`, `.json()` → `.model_dump_json()`, `.parse_obj()` →
 `.model_validate()`, `.parse_raw()` → `.model_validate_json()`, `.copy()` → `.model_copy()`,
 `orm_mode` → `from_attributes`, `Config` → `model_config = ConfigDict(...)`, `__root__` → `RootModel`.
@@ -286,24 +296,42 @@ config is undiscoverable. A plain `str` secret ends up in a log line or a `repr`
 # Bad
 TIMEOUT = float(os.environ.get("ORDERS_TIMOUT", "5"))      # typo: always 5
 DB_URL = os.environ["DATABASE_URL"]                          # read at import (PY-8)
+```
+<!-- snippet: py-19-settings -->
+```python
+# Good: app/settings.py
+import os
+from typing import Annotated, Literal
 
-# Good
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="ORDERS_", extra="forbid")
 
     database_url: SecretStr
+    db_pool_size: Annotated[int, Field(ge=1, le=50)] = 10
     http_timeout_seconds: Annotated[float, Field(gt=0, le=60)] = 5.0
     llm_mode: Literal["live", "stub"] = "live"
 
-# in the lifespan; pyright cannot see that fields come from the environment
-settings = Settings()  # pyright: ignore[reportCallIssue]  # values are read from ORDERS_* env vars
+def load_settings() -> Settings:
+    """Call once, in the lifespan: a missing, invalid or unknown ORDERS_* variable fails startup."""
+    prefix = Settings.model_config.get("env_prefix", "").upper()
+    known = {prefix + name.upper() for name in Settings.model_fields}
+    unknown = sorted(k for k in os.environ if k.upper().startswith(prefix) and k.upper() not in known)
+    if unknown:  # names only: the values may be secrets
+        raise RuntimeError(f"unknown settings variables: {', '.join(unknown)}")
+    return Settings()  # pyright: ignore[reportCallIssue]  # values are read from ORDERS_* env vars
 ```
 `SecretStr` prints as `'**********'`; call `.get_secret_value()` only where the secret is used.
-With `extra="forbid"`, an unknown `ORDERS_*` variable is a startup error instead of a silently
-ignored typo.
+`extra="forbid"` rejects unknown keys in a `.env` file and in constructor arguments, but the
+environment source reads only the variables that match a field, so a typo in a real environment
+variable (`ORDERS_HTTP_TIMOUT_SECONDS=10`) is ignored and the default wins. The prefix check in
+`load_settings` turns that typo into a startup error. Extend `known` if you use `validation_alias`
+or `env_nested_delimiter`.
 
-**Enforced by:** review for `os.environ`/`os.getenv` outside the settings module; ruff `PLW1508`
-catches the related bug of a non-string `os.getenv` default.
+**Enforced by:** review for `os.environ`/`os.getenv` outside the settings module; the prefix check
+in `load_settings`; ruff `PLW1508` catches the related bug of a non-string `os.getenv` default.
 
 **Doesn't apply when:** a value legitimately changes at runtime (feature flags, per-tenant config).
 That comes from a flag service or the database, not from settings.
@@ -385,8 +413,9 @@ https://fastapi.tiangolo.com/tutorial/handling-errors/ ; see `designing-apis`, A
 ## Notes
 
 **Lifespan.** Engines, HTTP clients and SDK clients are created in the `lifespan` context manager and
-closed when it exits (PY-8). Annotate it `-> AsyncGenerator[None]`: typeshed now deprecates
-`-> AsyncIterator[...]` on `@asynccontextmanager`, and pyright strict reports it.
+closed when it exits (PY-8). Annotate it `-> AsyncGenerator[None]`, imported from `collections.abc`:
+typeshed now deprecates `-> AsyncIterator[...]` on `@asynccontextmanager`, and pyright strict
+reports it.
 
 **Wire naming.** The rule is `designing-apis`, API-13. In Pydantic, one base model does it:
 ```python

@@ -1,6 +1,6 @@
 # Python asyncio patterns
 
-Last verified: 2026-11-28. Assumes Python 3.12+ (3.15 current), httpx 0.28+, SQLAlchemy 2.x async, FastAPI
+Last verified: 2026-11-29. Assumes Python 3.12+ (3.15 current), httpx 0.28+, SQLAlchemy 2.x async, FastAPI
 on uvicorn, ruff 0.16+.
 
 ## Contents
@@ -35,7 +35,7 @@ shutdown.
 
 ```python
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     async with (
         httpx.AsyncClient(base_url=settings.pricing_url, timeout=PRICING_TIMEOUT,
                           limits=httpx.Limits(max_connections=50, max_keepalive_connections=20)) as pricing,
@@ -143,6 +143,11 @@ On 3.12, replace `queue.shutdown()` with cancelling the worker tasks after `join
   pool queue becomes an unbounded queue.
 - CPU-bound work: `loop.run_in_executor(process_pool, fn, *args)` with a `ProcessPoolExecutor` created once in
   the lifespan. Arguments and results are pickled; send ids or paths, not large objects.
+- Create it with `mp_context=multiprocessing.get_context("forkserver")` (`"spawn"` on Windows). On Linux,
+  Python 3.12 and 3.13 default to `fork`, which can deadlock a child forked while another thread holds a
+  lock (the loop's default executor after one `to_thread`, an exporter thread), and print "This process is
+  multi-threaded, use of fork() may lead to deadlocks" when they fork with threads running. 3.14 made
+  `forkserver` the Linux default.
 - Context variables (request ids, structlog context) propagate into `to_thread`, but not into processes.
 
 ## Sync and async boundaries
@@ -161,7 +166,7 @@ On 3.12, replace `queue.shutdown()` with cancelling the worker tasks after `join
 Uvicorn drains HTTP requests; tasks you started are yours to stop (REL-13).
 ```python
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     stop = asyncio.Event()
     consumer = asyncio.create_task(run_consumer(stop), name="consumer")   # stored: has an owner
     try:
@@ -169,7 +174,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         stop.set()                                   # stop taking new messages
         try:
-            async with asyncio.timeout(20):          # below the platform grace period
+            # uvicorn's HTTP drain runs before this: drain + this wait + preStop < grace period (REL-13)
+            async with asyncio.timeout(10):
                 await consumer
         except TimeoutError:
             consumer.cancel()                        # last resort; the message will be redelivered

@@ -1,6 +1,6 @@
 # Modelling errors so callers can act
 
-Last verified: 2026-11-28.
+Last verified: 2026-11-29.
 
 Callers of an operation need two answers from any failure, and they need them without parsing text:
 
@@ -28,8 +28,8 @@ A small, closed hierarchy is enough for most services. Resist one class per call
 Rules that make this work:
 - **Unknown exceptions are bugs, not retryable.** Retrying a bug wastes capacity and can repeat side effects.
 - **Retry decisions happen in one layer** (usually the outermost client or the queue consumer), never at
-  every layer. Retries multiply: three retries at each of five layers is 3⁵ = 243 attempts per user request
-  (AWS Builders' Library).
+  every layer. Retries multiply: three attempts at each of five layers is 3⁵ = 243 calls to the bottom layer
+  per user request (AWS Builders' Library).
 - **The error code is the contract**, the message is for humans. Expose a stable machine-readable code
   (RFC 9457 `type`, or a `code` field) and never branch on message text.
 

@@ -191,6 +191,7 @@ there and pyright strict reports it.)
 
 **Tenant filters (DATA-10).** Put the filter in one place instead of trusting every query to
 remember it. A `do_orm_execute` listener adds `with_loader_criteria` to every ORM select:
+<!-- snippet: data-10-tenant-filter -->
 ```python
 class TenantScoped(MappedAsDataclass):
     tenant_id: Mapped[int] = mapped_column(index=True)
@@ -203,5 +204,10 @@ def _tenant_filter(state: ORMExecuteState) -> None:
             with_loader_criteria(TenantScoped, lambda cls: cls.tenant_id == tenant, include_aliases=True))
 ```
 This listener covers ORM selects; add `state.is_update or state.is_delete` to cover ORM-enabled bulk
-statements. Core statements run through `connection.execute` and `text()` bypass it entirely. Keep the negative test from DATA-10 (tenant A cannot
-read tenant B's row).
+statements. It fails closed: any select through the session without `tenant_id` in `session.info`
+raises, including a `select(1)` health check and a lookup in a global table. Those opt out by name,
+`select(Country).execution_options(all_tenants=True)`, so every unscoped query is greppable.
+`with_loader_criteria` filters mapped classes only: a Core `Table` selected through the session
+(`select(orders_table)`) comes back unfiltered, and `text()` or `connection.execute` never reach the
+listener. Keep tenant tables mapped and keep the negative test from DATA-10 (tenant A cannot read
+tenant B's row).

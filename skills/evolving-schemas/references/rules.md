@@ -1,6 +1,6 @@
 # Data rules: full entries
 
-Last verified: 2026-11-28. Assumes PostgreSQL 15+ (PG18 noted where it changes advice), SQLAlchemy 2.x,
+Last verified: 2026-11-29. Assumes PostgreSQL 15+ (PG18 noted where it changes advice), SQLAlchemy 2.x,
 Alembic 1.x, EF Core 10 with Npgsql, Python 3.12+.
 
 ## Contents
@@ -16,6 +16,8 @@ Alembic 1.x, EF Core 10 with Npgsql, Python 3.12+.
 - DATA-10 Tenant filter on every query
 - DATA-11 Postgres types and idioms
 - DATA-12 Tested restores
+- DATA-13 Read-your-writes and replica routing
+- DATA-14 Deletes reach every copy
 
 ---
 
@@ -31,9 +33,9 @@ op.alter_column("users", "email", new_column_name="email_address")
 
 # Good: separate releases.
 # R1 expand:   add nullable email_address; code writes both, reads email.
-# R2 backfill: batched job copies email -> email_address (DATA-3).
+# R2 backfill: batched job copies email -> email_address wherever they differ (DATA-3).
 # R3 switch:   code reads email_address, still writes both.
-# R4 contract: code stops writing email; a later migration drops it.
+# R4 contract: email made nullable, then code stops writing it; a later migration drops it.
 op.add_column("users", sa.Column("email_address", sa.Text(), nullable=True))
 ```
 Full sequences, including the trigger-based variant and EF Core, are in [expand-contract.md](expand-contract.md).
@@ -93,6 +95,7 @@ that lags replicas, and if it fails at 90% it rolls back everything and starts a
 also blocks the deploy.
 
 **Bad / good:**
+<!-- snippet: data-3-backfill -->
 ```python
 # Bad: inside the Alembic migration
 op.execute("UPDATE users SET email_address = email")
@@ -103,7 +106,8 @@ def backfill(session_factory, batch: int = 5_000, pause_s: float = 0.2) -> None:
     while True:
         with session_factory.begin() as s:
             ids = s.scalars(
-                select(User.id).where(User.id > last_id, User.email_address.is_(None))
+                select(User.id)
+                .where(User.id > last_id, User.email_address.is_distinct_from(User.email))
                 .order_by(User.id).limit(batch)
             ).all()
             if not ids:
@@ -112,7 +116,10 @@ def backfill(session_factory, batch: int = 5_000, pause_s: float = 0.2) -> None:
         last_id = ids[-1]
         time.sleep(pause_s)  # throttle; watch replica lag and p99 while it runs
 ```
-The `IS NULL` predicate makes it resumable and idempotent; the keyset on `id` keeps each batch an index range scan.
+The `IS DISTINCT FROM` predicate makes it resumable and idempotent, and it also repairs rows that an old replica
+changed after a new one had written both columns; an `IS NULL` predicate skips those. The keyset on `id` keeps
+each batch an index range scan. Start it once no old writer remains, and finish with the reconciliation query in
+[expand-contract.md](expand-contract.md).
 
 **Enforced by:** review; `data-reviewer` agent flags unbounded `UPDATE`/`DELETE` in migration files.
 
@@ -134,17 +141,43 @@ writer: scripts, backfills, other services, a future bug.
 # Bad: race between the check and the insert.
 if not session.scalar(select(User).where(User.email == email)):
     session.add(User(email=email))
-
-# Good: the database decides; the code maps the violation to a domain error.
-class User(Base):
-    __table_args__ = (UniqueConstraint("tenant_id", "email"),
-                      CheckConstraint("quantity > 0", name="ck_quantity_positive"))
-try:
-    session.add(User(tenant_id=t, email=email)); session.flush()
-except IntegrityError as err:
-    raise EmailTaken(email) from err
 ```
-Use `INSERT ... ON CONFLICT` when "insert or reuse" is the intent. Foreign keys, `NOT NULL`, `UNIQUE` (partial
+<!-- snippet: data-4-constraint-violation -->
+```python
+# Good: the database decides; the code maps that one named constraint to a domain error.
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "email", name="uq_users_tenant_email"),
+        CheckConstraint("email = lower(email)", name="ck_users_email_lowercase"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    email: Mapped[str]
+
+def register(session: Session, tenant_id: int, email: str) -> User:
+    user = User(tenant_id=tenant_id, email=email)
+    session.add(user)
+    try:
+        session.flush()
+    except IntegrityError as err:
+        # psycopg 3 names the violated constraint. A foreign key, NOT NULL or CHECK failure is not "taken".
+        if getattr(getattr(err.orig, "diag", None), "constraint_name", None) == "uq_users_tenant_email":
+            raise EmailTaken(email) from err
+        raise
+    return user
+```
+```csharp
+// .NET: an exception filter on the Npgsql error; everything else propagates.
+catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+    { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "uq_users_tenant_email" })
+{
+    throw new EmailTakenException(email, ex);
+}
+```
+Name every constraint you map, and map only those names. Catching `IntegrityError` wholesale turns a missing
+tenant row or a bad value into "email already taken", and the real bug disappears. Use `INSERT ... ON CONFLICT`
+when "insert or reuse" is the intent. Foreign keys, `NOT NULL`, `UNIQUE` (partial
 where needed, e.g. `WHERE deleted_at IS NULL`) and `CHECK` cover most invariants; exclusion constraints cover
 non-overlapping ranges.
 
@@ -214,7 +247,7 @@ with session.begin():
     )
     if result.rowcount != 1:
         raise InsufficientFunds(account_id)
-    session.add(OutboxMessage(topic="charge.requested", payload={...}))
+    session.add(OutboxMessage(topic="charge.requested", key=str(account_id), payload={...}))
 ```
 Fixes for lost updates, in order of preference: atomic `UPDATE ... SET x = x - $1`, `SELECT ... FOR UPDATE`,
 a version column checked on write (SQLAlchemy `version_id_col`, EF `IsConcurrencyToken`/`IsRowVersion`). Set
@@ -445,3 +478,111 @@ against the RTO and the data loss window against the RPO, and alerts on failure.
 **Source:** GitLab, "Postmortem of database outage of January 31",
 https://about.gitlab.com/blog/2017/02/10/postmortem-of-database-outage-of-january-31/ ; Google SRE book,
 "Data Integrity", https://sre.google/sre-book/data-integrity/
+
+---
+
+### DATA-13 · MUST · Read your own writes from the primary; treat every replica read as possibly stale
+**Why:** An asynchronous replica applies the primary's changes some time later: milliseconds normally, minutes
+behind a long query on the replica, a bulk write or a network fault. A handler that writes to the primary and then
+reads a replica shows the user their change missing, and a decision made from a replica read acts on stale data.
+After a failover, a promoted asynchronous replica can lack the last commits the old primary acknowledged, and a
+client that cached the old primary's address keeps writing to a node that is gone or now read-only.
+
+**Bad / good:**
+```python
+# Bad: the create goes to the primary; the page it redirects to reads a replica that may not have it yet.
+async def create_order(request: Request, cmd: CreateOrder) -> Response:
+    async with primary_sessions.begin() as s:
+        order = Order.from_command(cmd)
+        s.add(order)
+    return RedirectResponse(f"/orders/{order.id}", status_code=303)
+
+async def show_order(order_id: str) -> OrderOut:
+    async with replica_sessions() as s:
+        return OrderOut.model_validate(await s.get_one(Order, order_id))  # 404 for the user who just created it
+```
+<!-- snippet: data-13-read-your-writes -->
+```python
+# Good: a user's reads go to the primary for a window after their own write. Reads that decide a write always
+# run on the primary, inside that write's transaction.
+READ_YOUR_WRITES = timedelta(seconds=30)       # above the replica-lag alert threshold
+
+def note_write(request: Request) -> None:       # called by every handler that commits a write
+    request.session["last_write_at"] = datetime.now(UTC).isoformat()
+
+def sessions_for(request: Request) -> async_sessionmaker[AsyncSession]:
+    last = request.session.get("last_write_at")
+    if last and datetime.now(UTC) - datetime.fromisoformat(last) < READ_YOUR_WRITES:
+        return primary_sessions
+    return replica_sessions
+```
+```csharp
+// .NET (Npgsql 7+): one multi-host data source; ask for the primary when the read must see a write.
+var hosts = new NpgsqlDataSourceBuilder("Host=pg-a,pg-b,pg-c;Username=app").BuildMultiHost();
+var primary = hosts.WithTargetSession(TargetSessionAttributes.Primary);
+var replicas = hosts.WithTargetSession(TargetSessionAttributes.PreferStandby);
+```
+The window only holds while lag stays under it: measure lag on the primary (`pg_stat_replication.replay_lag`),
+alert below the window, and take a replica out of the read pool when it falls further behind. For an exact
+guarantee, return the commit position (`SELECT pg_current_wal_lsn()` after the commit) to the client and serve it
+from a replica only once `pg_last_wal_replay_lsn()` there has passed it. Reach the primary through something that
+follows a failover (a DNS name the failover tooling moves, a proxy, or a host list with libpq
+`target_session_attrs=read-write` or Npgsql `TargetSessionAttributes.Primary`), never a cached address. If losing
+the last acknowledged commits on failover is unacceptable, use synchronous replication and pay its commit latency.
+
+**Enforced by:** review; a test that routes through a replica that is deliberately behind (a fake, or a paused
+replay with `pg_wal_replay_pause()`) and asserts the user still sees their write; a replica-lag alert.
+
+**Doesn't apply when:** there are no replicas, or the read is allowed to be stale by design (dashboards, search,
+analytics, public listings) and the code says so. A standby with `synchronous_commit = remote_apply` already
+shows every acknowledged commit, at the cost of slower commits.
+
+**Source:** Kleppmann, *Designing Data-Intensive Applications*, ch. 5 "Problems with Replication Lag" (reading your
+own writes); PostgreSQL docs, "Hot Standby", https://www.postgresql.org/docs/current/hot-standby.html , "System
+Administration Functions" (`pg_last_wal_replay_lsn`), https://www.postgresql.org/docs/current/functions-admin.html ,
+and libpq `target_session_attrs`, https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNECT-TARGET-SESSION-ATTRS ;
+Npgsql, "Failover and load balancing", https://www.npgsql.org/doc/failover-and-load-balancing.html
+
+---
+
+### DATA-14 · MUST · Make a delete reach every copy of the data, including backups that are restored later
+**Why:** Deleting the row in the primary database leaves the person in the cache, the search index, read models
+and other services' copies, the outbox and broker topics, the warehouse, and every backup. GDPR Art. 17 requires
+erasure "without undue delay" once a ground applies, and a backup restored next month brings the deleted user back
+unless the restore replays the deletion.
+
+**Bad / good:**
+```python
+# Bad: the row is gone; the cache, search index, warehouse, event log and backups still hold the person.
+async with session.begin():
+    await session.execute(delete(User).where(User.id == user_id))
+
+# Good: the delete and an erasure event commit together (REL-8); each owner of a copy consumes the event.
+async with session.begin():
+    await session.execute(delete(User).where(User.id == user_id))
+    session.add(OutboxMessage(topic="user.erased", key=str(user_id),
+                              payload={"user_id": str(user_id), "erased_at": now.isoformat()}))
+# Consumers: drop the cache keys, delete the document from the search index, delete or anonymise warehouse rows,
+# and publish a null-value tombstone for the key on compacted topics. The relay also appends
+# {user_id, erased_at} to an erasure log kept outside this database, so restoring the database can't lose it.
+```
+- Keep a data inventory: every store that holds the data, its owner, how it deletes, and how long that takes
+  (cache TTL, index refresh, warehouse job, broker retention, backup expiry).
+- Backups usually can't be edited. Keep them for a bounded retention, and make every restore replay the erasure
+  log (every erasure newer than the backup) before the restored database serves traffic or seeds a replica.
+  Include that step in the restore drill (DATA-12).
+- Where a copy can't be edited and outlives the deadline (an immutable event store, a long archive), encrypt the
+  personal fields with a per-person key and delete the key (crypto-shredding).
+- A `deleted_at` flag is not erasure; it hides the row from your own queries and nothing else.
+
+**Enforced by:** review against the data inventory; a test per store the service owns that erases a user and
+asserts they are gone; the restore drill shows the erasure replay ran.
+
+**Doesn't apply when:** a legal obligation requires keeping the record (invoices, anti-money-laundering records;
+Art. 17(3) lists the exemptions). Then restrict access, keep only what the obligation needs, and record the basis.
+Truly anonymised data is out of scope; pseudonymised data (a hashed email) is not.
+
+**Source:** GDPR Art. 17 "Right to erasure", https://eur-lex.europa.eu/eli/reg/2016/679/oj ; UK ICO, "Right to
+erasure" (backups put "beyond use"), https://ico.org.uk/for-organisations/guide-to-dp/guide-to-the-uk-gdpr/individual-rights/right-to-erasure ;
+Apache Kafka documentation, "Log Compaction" (tombstones), https://kafka.apache.org/documentation/#compaction ;
+Kleppmann, *Designing Data-Intensive Applications*, ch. 11 "Limitations of immutability"

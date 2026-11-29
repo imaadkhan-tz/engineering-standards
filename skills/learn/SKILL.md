@@ -34,8 +34,8 @@ Correction: `$ARGUMENTS`
      `Microsoft.CodeAnalysis.BannedApiAnalyzers` (RS0030) in .NET, an `.editorconfig` severity raise.
      Check the rule code exists in the installed tool's docs before using it.
    - **Test** when the rule is about structure or behaviour a linter cannot see: an architecture test
-     (NetArchTest, ArchUnitNET, a pytest that imports modules and checks dependencies), a test that
-     every entity has a tenant filter.
+     (ArchUnitNET, which the setup template uses, or a pytest that imports modules and checks
+     dependencies), a test that every entity has a tenant filter.
    - **Hook** when the rule is about the agent's actions rather than the code: a command it must not
      run, a file it must not edit, a check that must run before finishing.
    - **CLAUDE.md line** only for what none of these can express: a trap in the code, a decision not

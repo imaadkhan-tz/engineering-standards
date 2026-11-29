@@ -74,7 +74,7 @@ fixes); Agans, *Debugging*, rules "Change one thing at a time" and "Keep an audi
 fails the same way, and each one leaves residue in the code and the context window. Beck names loops as the
 first warning sign that an agent has gone off track.
 
-**What stopping looks like:**
+**Bad / good:** Bad: a third fix from the same theory. Good: stop and write down what you know:
 ```text
 Two fixes failed. What I know: fails only with >1 worker; passes with -p no:xdist.
 Ruled out: fixture order (H1), stale .pyc (H2).
@@ -133,10 +133,10 @@ autonomy in code generation?" (brute-force fixes), https://martinfowler.com/arti
 guessing because each experiment is expensive and each result is ambiguous. Pocock: a 30-second flaky loop
 is barely better than none; a 2-second deterministic one is tight.
 
-**How:** run one test, not the suite; shrink the input to the smallest that still fails; replace the network
-with a recorded response; pin seeds (`pytest --randomly-seed=1234` with pytest-randomly, or `-p no:randomly` to rule
-ordering out); fake the clock; start only the
-container you need. See [techniques.md](techniques.md).
+**Bad / good:** Bad: re-running the full, flaky suite after every edit. Good: run one test, not the suite;
+shrink the input to the smallest that still fails; replace the network with a recorded response; pin seeds
+(`pytest --randomly-seed=1234` with pytest-randomly, or `-p no:randomly` to rule ordering out); fake the
+clock; start only the container you need. See [techniques.md](techniques.md).
 
 **Enforced by:** review.
 
@@ -207,9 +207,9 @@ https://learn.microsoft.com/dotnet/standard/library-guidance/sourcelink
 causes a `None` that crashes three layers away. Agents tend to fix the last or most visible error. The
 earliest failure, and the real values at the point it starts, point at the cause.
 
-**How:** scroll to the first error in build or CI output; read chained causes to the bottom (Python's "The
-above exception was the direct cause of", .NET `InnerException`); log the real inputs at the boundary rather
-than inferring them from code.
+**Bad / good:** Bad: fixing the last or loudest error in the log. Good: scroll to the first error in build or
+CI output; read chained causes to the bottom (Python's "The above exception was the direct cause of", .NET
+`InnerException`); log the real inputs at the boundary rather than inferring them from code.
 
 **Enforced by:** review.
 
@@ -225,9 +225,9 @@ https://peps.python.org/pep-3134/
 **Why:** Bugs come in families: the same copied block, the same misuse of an API, the same wrong assumption
 in every caller. Fixing one instance and leaving its siblings means the same incident again next month.
 
-**How:** grep for the pattern you fixed (the call, the idiom, the missing filter); check other callers of the
-function whose contract was misunderstood. Fix siblings in scope, or list them in the hand-off if fixing them
-widens the change.
+**Bad / good:** Bad: fixing the one instance that was reported. Good: grep for the pattern you fixed (the
+call, the idiom, the missing filter); check other callers of the function whose contract was misunderstood.
+Fix siblings in scope, or list them in the hand-off if fixing them widens the change.
 
 **Enforced by:** review.
 
