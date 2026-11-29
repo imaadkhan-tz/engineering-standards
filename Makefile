@@ -25,4 +25,4 @@ validate:
 	claude plugin validate .
 
 evals:
-	claude plugin eval . --runs 3 --concurrency 4
+	mkdir -p evals/results && claude plugin eval . --runs 3 --concurrency 4 --allow-tools Write Edit Bash Agent --no-publish --json evals/results/latest.json

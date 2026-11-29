@@ -40,6 +40,8 @@ Fixes from three external reviews, each finding checked against the code and rep
   consistency, template drift (`.editorconfig` diagnostics, import-linter modules) and banned phrases.
 - New rules: DATA-13 read-your-writes and replica routing, DATA-14 deletes reach every copy,
   SEC-14 browser sessions (cookies, CSRF, PKCE), NET-23 System.Text.Json strictness.
+- `make evals` grants the tools the cases need (`--allow-tools Write Edit Bash Agent`), keeps the report local and
+  writes `evals/results/latest.json`. Fixed two regex graders that failed correct answers and clarified one judge.
 - Eval cases: `handling-errors-digest-prefs`; `harden-reports-not-fixes` replaces
   `harden-drops-passing-tests` (passing probes may now be kept as regression tests).
 
