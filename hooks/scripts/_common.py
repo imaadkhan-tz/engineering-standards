@@ -28,8 +28,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 CONFIG_RELATIVE_PATH = Path(".claude") / "engineering-standards.json"
 
-# Defaults when a repository has no config file. Kept deliberately gentle: guidance
-# and feedback are on, anything that blocks or runs long commands is opt-in.
+# Defaults when a repository has no config file. Kept deliberately gentle: guidance and feedback
+# are on, and anything that blocks your own session or runs long commands is opt-in. guard_agents
+# blocks by default because it only binds this plugin's subagents to limits their own files state.
 DEFAULT_MODES: Dict[str, str] = {
     "session_start": "on",
     "post_edit_check": "on",
@@ -38,6 +39,8 @@ DEFAULT_MODES: Dict[str, str] = {
     "stop_gate": "off",
     "guard_destructive": "ask",
     "skill_router": "on",
+    "guard_agents": "block",
+    "subagent_start": "on",
 }
 
 VALID_MODES: Dict[str, frozenset] = {
@@ -48,6 +51,8 @@ VALID_MODES: Dict[str, frozenset] = {
     "stop_gate": frozenset({"on", "off"}),
     "guard_destructive": frozenset({"ask", "block", "off"}),
     "skill_router": frozenset({"on", "off"}),
+    "guard_agents": frozenset({"ask", "block", "off"}),
+    "subagent_start": frozenset({"on", "off"}),
 }
 
 # Type checkers post_edit_check knows how to run. pyright is the plugin's default and "none" runs
@@ -58,6 +63,15 @@ BUILTIN_TYPE_CHECKERS = frozenset({"pyright", "none"})
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 APPROVE_SCRIPT = PLUGIN_ROOT / "hooks" / "scripts" / "approve.py"
+
+
+def plugin_name() -> str:
+    """The plugin's name from plugin.json; Claude Code reports its agents as `<name>:<agent>`."""
+    try:
+        data = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "standards"
+    return str(data.get("name") or "standards")
 
 
 class MalformedInput(ValueError):

@@ -8,7 +8,10 @@
     "guard_tests": "ask",
     "scan_diff": "on",
     "stop_gate": "off",
-    "guard_destructive": "ask"
+    "guard_destructive": "ask",
+    "skill_router": "on",
+    "guard_agents": "block",
+    "subagent_start": "on"
   },
   "post_edit_commands": {}
 }

@@ -34,8 +34,9 @@ the change.
    prevents it.
 4. **Reproduce if you can.** Cheapest proof first: an existing test you can run with an input
    change, a one-off script (`python -c`, or `dotnet run repro.cs` as a .NET 10 file-based app,
-   written outside the repo), or, if allowed, a throwaway test written outside the repo's test tree
-   and deleted afterwards. Never edit project files. Done when you have output that shows the
+   written outside the repo), or, if allowed, a throwaway test written outside the repository (under
+   `$TMPDIR`) and deleted afterwards. Never edit project files (the `guard_agents` hook blocks writes
+   inside any git work tree). Done when you have output that shows the
    failure, or you have recorded why reproduction is not practical.
 5. **Decide.**
    - **confirmed**: premise true, a reachable path exists, and you have a reproduction or a complete

@@ -96,14 +96,18 @@ The hooks are Python standard library only, and they fail open.
 | `post_edit_check` | on | Runs ruff and pyright on each edited file and feeds failures back |
 | `scan_diff` | on | Flags slop in the lines just added (swallowed errors, `verify=False`, missing timeouts, `async void`, ...) |
 | `guard_tests` | ask | Asks before an edit skips a test, deletes a test or weakens an assertion |
-| `guard_destructive` | ask | Asks before a force-push, `reset --hard`, `rm -rf`, destructive SQL, `terraform destroy` and the like |
+| `guard_destructive` | ask | Asks before a force-push, `reset --hard`, `rm -rf`, `find -delete`, destructive SQL, `terraform destroy` and the like, in Bash and PowerShell |
+| `guard_agents` | block | Holds the plugin's own reviewers to read-only and `adversarial-tester` to test files, which their agent files only state |
+| `subagent_start` | on | Gives subagents that can write (general-purpose, custom agents) the four invariants, which otherwise reach only the main conversation |
 | `stop_gate` | off | Runs your `check` command before Claude may finish |
 
 Commands a repository supplies in `.claude/engineering-standards.json` (`check`, `post_edit_commands`, or
 `mypy` / `basedpyright` as the type checker) run only after you approve that exact set with
 `/standards:doctor --approve`; any change to them needs a new approval. Built-in ruff and pyright runs need none.
 
-[docs/enforcement.md](docs/enforcement.md) separates what is enforced every time from what is guidance.
+[docs/enforcement.md](docs/enforcement.md) separates what is enforced every time from what is guidance. For Claude Code's own
+permissions, `/standards:setup` offers [templates/claude/settings.json](templates/claude/settings.json):
+secrets and `sudo` denied, pushes, merges and package installs asked, the test and lint loop allowed.
 
 ## Configure
 

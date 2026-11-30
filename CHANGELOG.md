@@ -3,6 +3,35 @@
 All notable changes to this plugin. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-11-30
+
+Hook and settings gaps found by comparing the plugin with the aitmpl.com (Claude Code Templates) catalog.
+
+### Added
+- `guard_agents` hook (block by default): enforces the write limits the agent files state, which Claude
+  Code does not apply to plugin agents (it ignores their `hooks` and `permissionMode` frontmatter). Keyed on
+  the `agent_type` field: the reviewers may not write inside any git work tree; `adversarial-tester` may
+  write test files only; `test-auditor` may copy test files into its own throwaway worktree for revert
+  checks. The main conversation and other plugins' agents are not affected.
+- `subagent_start` hook (on by default): adds the four invariants from `core/CORE.md` to subagents that
+  can write (general-purpose, custom agents, `adversarial-tester`). Until now they reached only the main
+  conversation.
+- `templates/claude/settings.json`: a permissions block for `.claude/settings.json` (secrets and `sudo`
+  denied; pushes, merges, `rm -rf`, writing `gh` calls and package installs asked; the test and lint loop
+  allowed), with a README per rule. `/standards:setup` offers it; `make check` validates its rules.
+
+### Changed
+- `guard_destructive` also runs on the PowerShell tool, which Claude Code uses on Windows without Git
+  Bash. It checks `Remove-Item -Recurse` and its aliases, `rd /s`, `iwr | iex`, elevation and disk cmdlets.
+- The recommended permissions in `docs/enforcement.md` move `rm -rf` from deny to ask: a deny cannot be
+  undone by an allow rule, so it would also stop `rm -rf dist`.
+
+### Fixed
+- `guard_destructive` let these through without a prompt: `git push origin +main`, `git push -uf`,
+  `git -C dir push -f`, `find … -delete`, `find … -exec rm`, and `xargs rm`.
+- `finding-validator` writes a throwaway test outside the repository, as the hook now requires; the old
+  wording ("outside the repo's test tree") allowed the repository root.
+
 ## [0.3.1] - 2026-11-29
 
 ### Changed

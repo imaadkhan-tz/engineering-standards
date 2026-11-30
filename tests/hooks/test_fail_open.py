@@ -19,7 +19,7 @@ class FailOpenTest(unittest.TestCase):
         self.assertIn(expected, result.stderr)
 
     def test_every_hook_is_covered(self):
-        self.assertEqual(len(HOOKS), 7)
+        self.assertEqual(len(HOOKS), 9)
 
     def test_malformed_stdin(self):
         for script in HOOKS:
@@ -28,9 +28,11 @@ class FailOpenTest(unittest.TestCase):
                     self.assert_fails_open(script, stdin, f"{script} skipped: malformed hook input")
 
     def test_unexpected_error_is_one_line(self):
+        # agent_type gets guard_agents past its early return to the bad cwd.
+        event = {"tool_name": "Bash", "agent_type": "standards:test-auditor", "cwd": ["not", "a", "path"]}
         for script in HOOKS:
             with self.subTest(script=script):
-                self.assert_fails_open(script, json.dumps({"tool_name": "Bash", "cwd": ["not", "a", "path"]}), f"{script} skipped after an error")
+                self.assert_fails_open(script, json.dumps(event), f"{script} skipped after an error")
 
     def test_debug_mode_prints_the_traceback(self):
         result = run_script("guard_tests.py", stdin=json.dumps({"cwd": ["x"]}), allow_stderr=True,

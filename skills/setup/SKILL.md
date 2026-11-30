@@ -44,6 +44,7 @@ Templates: `${CLAUDE_PLUGIN_ROOT}/templates/`
    | `definition-of-done.md` | `docs/definition-of-done.md` | copy if absent |
    | `github/pull_request_template.md` | `.github/pull_request_template.md` | offer (`--ci` or ask) |
    | `github/workflows/ci-python.yml`, `ci-dotnet.yml` | `.github/workflows/` | offer (`--ci` or ask) |
+   | `claude/settings.json` | `.claude/settings.json` | offer; merge each permissions list (see `claude/README.md`) |
    | `engineering-standards.json` | `.claude/engineering-standards.json` | see 6 |
 
 3. **Plan each file.** For each target: absent means create; present and already containing the

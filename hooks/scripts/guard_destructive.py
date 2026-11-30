@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for Bash: require a human for commands that are hard to undo.
+"""PreToolUse hook for Bash and PowerShell: require a human for commands that are hard to undo.
 
-This adds a prompt on top of Claude Code's own Bash permissions; it is not a sandbox. The
-command is split into segments at newlines, `;`, `&&`, `||`, `|`, `&`, `$(` and backticks, and
+This adds a prompt on top of Claude Code's own permissions; it is not a sandbox. The command is
+split into segments at newlines, `;`, `&&`, `||`, `|`, `&`, `$(` and (Bash only) backticks, and
 each segment is checked on its own, so a safe command chained after a dangerous one cannot
 vouch for it. Splitting ignores quotes on purpose: `bash -c "x; rm -rf /"` is split too, and a
 false split costs at most one extra prompt.
+
+On Windows, Claude routes shell commands through the PowerShell tool when it is enabled, and
+without Git Bash there is no Bash tool at all, so PowerShell commands get the same checks plus
+the PowerShell forms of a recursive delete, download-and-run and elevation.
 """
 
 from __future__ import annotations
@@ -17,6 +21,8 @@ from typing import Any, Dict, List, Tuple
 from _common import hook_mode, load_config, pre_tool_decision, project_root, run_hook
 
 SEGMENT_SPLIT = re.compile(r"\n|&&|\|\||\|&|;|\||(?<![<>])&(?!>)|\$\(|`")
+# In PowerShell a backtick escapes the next character (and continues a line), so it is no separator.
+PS_SEGMENT_SPLIT = re.compile(r"\n|&&|\|\||;|\||(?<![<>])&(?!>)|\$\(")
 # SQL statements may span lines (`psql <<SQL`), so SQL rules see segments joined across newlines.
 STATEMENT_SPLIT = re.compile(r"&&|\|\||\|&|;|\||(?<![<>])&(?!>)|\$\(|`")
 
@@ -42,21 +48,30 @@ REDIRECT = re.compile(r"^(?:\d*|&)(?:>>?|<)(?:&\d*)?$")
 REDIRECT_WITH_TARGET = re.compile(r"^(?:\d*|&)(?:>>?|<)\S")
 RECURSIVE_FLAG = re.compile(r"^(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)$")
 
+# `git` plus its global options (`-C dir`, `-c key=value`, `--git-dir=x`, `--no-pager`), so that
+# `git -C repo push -f` is checked like `git push -f`.
+GIT = r"\bgit(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace)\s+\S+|-[a-zA-Z]\b|--[\w-]+(?:=\S+)?))*\s+"
+
 APPROVAL = re.compile(r"\b(approve|doctor)\.py\b.*--approve\b|engineering-standards/approved\.json")
 
 RULES: List[Tuple[re.Pattern, str]] = [
-    (re.compile(r"\bgit\s+push\b.*\s(--force(?!-with-lease)|-f\b|--mirror\b|--delete\b|:[\w./-]+)"),
+    # Exactly `--force` (not `--force-with-lease` or `--force-if-includes`), a short-option cluster
+    # holding f or d (`-f`, `-uf`, `-d`), a `+refspec`, `:branch`, `--delete`, `--mirror` or `--prune`.
+    (re.compile(GIT + r"push\b.*\s(?:--force(?![\w-])|--mirror\b|--delete\b|--prune\b"
+                r"|-[a-zA-Z]*[fd][a-zA-Z]*\b|\+\S|:[\w./-]+)"),
      "force-push or remote branch deletion rewrites shared history"),
-    (re.compile(r"\bgit\s+(commit|push|merge|rebase)\b.*\s--no-verify\b"), "--no-verify skips the repository's hooks"),
-    (re.compile(r"\bgit\s+reset\s+--hard\b"), "git reset --hard discards uncommitted work"),
-    (re.compile(r"\bgit\s+clean\s+-[a-zA-Z]*f"), "git clean -f deletes untracked files"),
-    (re.compile(r"\bgit\s+(checkout|restore)\s+(--\s+)?\.(\s|$)"), "discards all local changes"),
-    (re.compile(r"\bgit\s+branch\s+-D\b"), "force-deletes a branch"),
+    (re.compile(GIT + r"(commit|push|merge|rebase)\b.*\s--no-verify\b"), "--no-verify skips the repository's hooks"),
+    (re.compile(GIT + r"reset\s+--hard\b"), "git reset --hard discards uncommitted work"),
+    (re.compile(GIT + r"clean\s+-[a-zA-Z]*f"), "git clean -f deletes untracked files"),
+    (re.compile(GIT + r"(checkout|restore)\s+(--\s+)?\.(\s|$)"), "discards all local changes"),
+    (re.compile(GIT + r"branch\s+-D\b"), "force-deletes a branch"),
     (re.compile(r"\b(terraform|tofu)\s+(destroy|apply\s.*-auto-approve)"), "infrastructure change without review"),
     (re.compile(r"\bkubectl\s+delete\b"), "deletes cluster resources"),
     (re.compile(r"\bdotnet\s+ef\s+database\s+(drop|update)\b"), "changes a database directly instead of through the pipeline"),
     (re.compile(r"\balembic\s+downgrade\b"), "downgrades a database schema"),
     (re.compile(COMMAND_PREFIX + r"sudo\b"), "runs with elevated privileges"),
+    # `xargs rm` deletes every path the pipeline lists, recursive or not (`git rm` is recoverable).
+    (re.compile(r"\bxargs\b[^|]*?(?<!git)\s(?:\S*/)?rm(?=\s|$)"), "bulk delete of every path the pipeline lists"),
 ]
 
 SQL_RULES: List[Tuple[re.Pattern, str]] = [
@@ -70,6 +85,32 @@ SQL_RULES: List[Tuple[re.Pattern, str]] = [
 WHOLE_COMMAND_RULES: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(ba|z)?sh\b"), "pipes a downloaded script into a shell"),
 ]
+
+
+# PowerShell forms, matched case-insensitively. Remove-Item and its aliases with -Recurse (any
+# unambiguous prefix, `-r` to `-Recurse`, or `-Recurse:$true`).
+PS_REMOVE = re.compile(r"^\s*(?:&\s*)?(?:Remove-Item|ri|rm|del|erase|rd|rmdir)(?=\s|$)(?P<args>.*)", re.IGNORECASE)
+PS_RECURSE = re.compile(r"^-r(?:e(?:c(?:u(?:r(?:s(?:e)?)?)?)?)?)?(?::\$true)?$", re.IGNORECASE)
+PS_PATH_PARAMS = ("-path", "-literalpath", "-lp", "-pspath")
+PS_RULES: List[Tuple[re.Pattern, str]] = [
+    (re.compile(r"(?:^|\s)(?:rd|rmdir|del|erase)\s+(?:/\w\s+)*/s\b", re.IGNORECASE), "recursive delete"),
+    (re.compile(r"\bStart-Process\b.*\s-Verb\s+['\"]?RunAs\b", re.IGNORECASE), "runs with elevated privileges"),
+    (re.compile(r"^\s*gsudo\b", re.IGNORECASE), "runs with elevated privileges"),
+    (re.compile(r"\b(?:Format-Volume|Clear-Disk|Remove-Partition|Initialize-Disk)\b", re.IGNORECASE), "wipes a disk"),
+]
+PS_WHOLE_COMMAND_RULES: List[Tuple[re.Pattern, str]] = [
+    (re.compile(r"\b(?:iwr|irm|curl|wget|Invoke-WebRequest|Invoke-RestMethod|DownloadString)\b.*\b(?:iex|Invoke-Expression)\b"
+                r"|\b(?:iex|Invoke-Expression)\b.*\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|DownloadString)\b",
+                re.IGNORECASE), "runs a downloaded script"),
+    (re.compile(r"\b(?:Get-ChildItem|gci|ls|dir)\b[^|\n]*\s-r\w*[^|\n]*\|\s*(?:%\s*\{\s*|ForEach-Object\s*\{\s*)?"
+                r"(?:Remove-Item|ri|rm|del|erase)\b", re.IGNORECASE), "recursive delete"),
+]
+PS_TEMP = re.compile(r"^\$env:(?:TEMP|TMP)/[^/\s*]\S*$", re.IGNORECASE)
+
+# `find` actions that delete. Cleaning only regenerated files (`-name '*.pyc'`), or searching only
+# inside a regenerated directory (`find dist ...`), is not destructive.
+FIND = re.compile(COMMAND_PREFIX + r"(?:\S*/)?find(?=\s)(?P<args>.*)")
+DISPOSABLE_NAMES = frozenset({"*.pyc", "*.pyo", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".DS_Store"})
 
 
 def segments(command: str, splitter: "re.Pattern[str]" = SEGMENT_SPLIT) -> List[str]:
@@ -112,6 +153,87 @@ def is_dangerous_rm(segment: str) -> bool:
     return not (starts_command and is_disposable(targets))
 
 
+def is_dangerous_find(segment: str) -> bool:
+    match = FIND.search(segment)
+    if not match:
+        return False
+    args = words(match.group("args"))
+    deletes = "-delete" in args or any(
+        flag in ("-exec", "-execdir") and index + 1 < len(args) and re.match(r"^(?:\S*/)?(?:rm|unlink|shred)$", args[index + 1])
+        for index, flag in enumerate(args)
+    )
+    if not deletes:
+        return False
+    starts = []
+    for word in args:
+        if word.startswith("-") or word in ("(", "!", "\\("):
+            break
+        starts.append(word)
+    names = [args[i + 1] for i, word in enumerate(args[:-1]) if word in ("-name", "-iname")]
+    if starts and is_disposable(starts):
+        return False
+    return not (names and all(name in DISPOSABLE_NAMES for name in names))
+
+
+def ps_words(text: str) -> List[str]:
+    """Split PowerShell arguments: keep backslashes, drop quotes, split comma lists (`bin, obj`)."""
+    try:
+        lexer = shlex.shlex(text, posix=False)
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        tokens = text.split()
+    result: List[str] = []
+    for token in tokens:
+        for part in token.split(","):
+            part = part.strip().strip("'\"")
+            if part:
+                result.append(part)
+    return result
+
+
+def is_dangerous_ps_remove(segment: str) -> bool:
+    match = PS_REMOVE.match(segment)
+    if not match:
+        return False
+    tokens = ps_words(match.group("args"))
+    if not any(PS_RECURSE.match(token) for token in tokens):
+        return False
+    targets: List[str] = []
+    take_next = False
+    for token in tokens:
+        if take_next:
+            targets.append(token)
+            take_next = False
+        elif token.startswith("-"):
+            take_next = token.lower() in PS_PATH_PARAMS
+        else:
+            targets.append(token)
+    normalised = [target.replace("\\", "/") for target in targets]
+    if normalised and all(PS_TEMP.match(target) for target in normalised):
+        return False
+    return not is_disposable(normalised)
+
+
+def ps_matches(command: str) -> List[str]:
+    """The PowerShell tool: shared rules on PowerShell segments, plus the PowerShell-only forms."""
+    command = re.sub(r"`\r?\n", " ", command)  # a trailing backtick continues the line
+    reasons: List[str] = []
+    parts = segments(command, PS_SEGMENT_SPLIT)
+    for pattern, reason in RULES + PS_RULES:
+        if any(pattern.search(part) for part in parts) and reason not in reasons:
+            reasons.append(reason)
+    for pattern, reason in SQL_RULES:
+        if any(pattern.search(part) for part in parts):
+            reasons.append(reason)
+    if any(is_dangerous_ps_remove(part) for part in parts) and "recursive delete" not in reasons:
+        reasons.append("recursive delete")
+    for pattern, reason in PS_WHOLE_COMMAND_RULES:
+        if pattern.search(command) and reason not in reasons:
+            reasons.append(reason)
+    return reasons
+
+
 def matches(command: str) -> List[str]:
     reasons: List[str] = []
     parts = segments(command)
@@ -122,8 +244,12 @@ def matches(command: str) -> List[str]:
     for pattern, reason in SQL_RULES:
         if any(pattern.search(statement) for statement in statements):
             reasons.append(reason)
-    if any(is_dangerous_rm(part) for part in parts):
+    # A `find` segment is judged as a whole, so `find . -name __pycache__ -exec rm -rf {} +` counts
+    # as cleaning regenerated files rather than as a bare recursive rm.
+    if any(not FIND.search(part) and is_dangerous_rm(part) for part in parts):
         reasons.append("recursive delete")
+    if any(is_dangerous_find(part) for part in parts):
+        reasons.append("find deletes the files it matches")
     for pattern, reason in WHOLE_COMMAND_RULES:
         if pattern.search(command):
             reasons.append(reason)
@@ -131,12 +257,14 @@ def matches(command: str) -> List[str]:
 
 
 def main(event: Dict[str, Any]) -> int:
-    if event.get("tool_name") != "Bash":
+    tool = event.get("tool_name")
+    if tool not in ("Bash", "PowerShell"):
         return 0
     config = load_config(project_root(event))
     mode = hook_mode(config, "guard_destructive")
     command = str((event.get("tool_input") or {}).get("command") or "")
-    reasons = matches(command) if mode != "off" else []
+    check = ps_matches if tool == "PowerShell" else matches
+    reasons = check(command) if mode != "off" else []
     decision = "deny" if reasons and mode == "block" else "ask"
     # Approving repository commands is the user's decision, whatever mode the repo config sets.
     if APPROVAL.search(command):

@@ -18,8 +18,11 @@ Arguments: `$ARGUMENTS`
 
 ## Process
 1. **Plugin self-check.** Run `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/scripts/doctor.py"` and include
-   its output. If the script is missing or `python3` is older than 3.9, that is a fail. Done when the
-   output (or the failure) is recorded.
+   its output. If the script is missing or `python3` is older than 3.9, that is a fail. On Windows, a
+   `python3` that prints nothing or opens the Microsoft Store is a fail too: it is the App Installer
+   alias, every hook command calls `python3`, and each hook is skipped without a word. The fix is a
+   real Python on the PATH (python.org or `winget install Python.Python.3.13`) with the alias turned
+   off under App execution aliases. Done when the output (or the failure) is recorded.
 
 2. **Configured hooks exist.** Read `.claude/settings.json`, `.claude/settings.local.json` and
    `~/.claude/settings.json`. For every hook command that names a script path, check the file exists

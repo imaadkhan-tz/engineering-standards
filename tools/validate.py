@@ -696,6 +696,33 @@ def tracked_text_files() -> List[Path]:
     ) and p.suffix in (".md", ".py", ".json", ".toml", ".ini", ".txt", ".props", ".cs", ".yml", ".yaml", ".editorconfig", "")]
 
 
+def check_settings_template(report: Report) -> None:
+    """templates/claude/settings.json: rules well formed, `!` carve-outs after what they carve, safe allows."""
+    path = ROOT / "templates" / "claude" / "settings.json"
+    if not path.is_file():
+        return
+    try:
+        permissions = json.loads(path.read_text(encoding="utf-8")).get("permissions", {})
+    except ValueError as err:
+        report.error(path, f"not JSON: {err}")
+        return
+    for name in ("deny", "ask", "allow"):
+        rules = permissions.get(name, [])
+        if len(rules) != len(set(rules)):
+            report.error(path, f"duplicate rules in {name}")
+        for index, rule in enumerate(rules):
+            match = re.fullmatch(r"([A-Za-z]+)(?:\((.+)\))?", str(rule))
+            if not match:
+                report.error(path, f"{name} rule is not Tool or Tool(pattern): {rule}")
+                continue
+            tool, pattern = match.group(1), match.group(2) or ""
+            if pattern.startswith("!") and not any(earlier.startswith(f"{tool}(") and "(!" not in earlier
+                                                   for earlier in rules[:index]):
+                report.error(path, f"{rule} carves nothing out: put it after the {tool} rules it narrows")
+            if name == "allow" and tool in ("Bash", "PowerShell") and "*" in pattern.rstrip("*").rstrip(":"):
+                report.error(path, f"allow rule {rule} has a * before the rest of the command, so options slip in there")
+
+
 def check_manifest_and_core(report: Report) -> None:
     manifest = ROOT / ".claude-plugin" / "plugin.json"
     data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -752,6 +779,7 @@ def main() -> int:
     check_rule_entries(report, defined)
     agents = check_agents(report)
     check_hooks(report)
+    check_settings_template(report)
     check_evals(report)
     check_readme(report, agents)
     check_leaks(report)
