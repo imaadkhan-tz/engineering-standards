@@ -85,6 +85,95 @@ class GuardDestructiveTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.decide(command))
 
+    def test_macos_temp_folders_pass(self):
+        for command in (
+            "rm -rf /private/tmp/claude-501/s/1/scratchpad/probe",   # /tmp is a link to /private/tmp
+            "rm -rf /private/tmp/probe/{bin,obj}",
+            "rm -rf /var/folders/ab/c1d2/T/tmp.X1",                  # what $TMPDIR expands to
+            "rm -rf /private/var/folders/ab/c1d2/T/tmp.X1",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.decide(command))
+
+    def test_temp_roots_and_climbing_out_of_them_need_a_human(self):
+        for command in (
+            "rm -rf /private/tmp",
+            "rm -rf /private/tmp/*",
+            "rm -rf /private/tmp/../etc",
+            "rm -rf /private/etc",
+            "rm -rf /var/folders/ab/c1d2/T/*",
+            "rm -rf /var/folders/ab",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), "ask")
+
+    def test_variables_set_to_a_temp_folder_in_the_same_command_pass(self):
+        for command in (
+            "S=/private/tmp/w; rm -rf $S",
+            "S=\"/tmp/w\"\nrm -rf \"$S/out\" ${S}/base",
+            "S='/tmp/w'; rm -rf $S",
+            "S=/tmp/w; L=$S/lab; rm -rf $L/tr1",
+            "S=/tmp/w L=/tmp/v; rm -rf $S $L",
+            "export S=/tmp/w; rm -rf $S",
+            "cd /repo && S=/tmp/w && rm -rf $S/out && ls",
+            "cd /repo &&\nS=/tmp/w &&\nrm -rf $S/out",
+            "x=$(date); S=/tmp/w; rm -rf $S",
+            "S=/tmp/w || exit 1; rm -rf $S",
+            "S=/tmp/w   # don't keep\nrm -rf $S",
+            "S=/tmp/w\ncat > $S/a.py <<'EOF'\nprint(\"it's\")\nEOF\nrm -rf $S/out",
+            "S=/tmp/w; for i in 1 2; do ls; done; rm -rf $S/out",
+            "S=/tmp/a; rm -rf $S; S=/tmp/b; rm -rf $S",
+            "S=/tmp/w; find $S/out -name '*.log' -delete",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.decide(command))
+
+    def test_variables_that_may_not_hold_a_temp_folder_need_a_human(self):
+        for command in (
+            "rm -rf $S",                                  # never set here
+            "rm -rf $S; S=/tmp/w",                        # set too late
+            "S=/tmp/w rm -rf $S",                         # $S expands before this assignment
+            "S=/tmp/w; rm -rf $SRC",
+            "S=~/project; rm -rf $S",
+            "S=/private/tmp; rm -rf $S",
+            "S=/tmp/w; rm -rf $S/../../etc",
+            "S=/tmp/w; rm -rf $S src",
+            "S=\"/tmp/w /etc\"; rm -rf $S",               # word splitting: two targets
+            "S=/tmp/w; rm -rf ${S%/*}",
+            "S=/tmp/w; S=$HOME; rm -rf $S",               # reassigned
+            "S=/tmp/w; S+=/../../etc; rm -rf $S",
+            "S=/tmp/w; read S; rm -rf $S",
+            "S=/tmp/w; unset S; rm -rf $S/*",
+            "S=/tmp/w; for S in src docs; do\nrm -rf $S\ndone",
+            "S=/tmp/w; if true; then S=/; fi; rm -rf $S",
+            "D=$HOME; S=/tmp/w; S=$D; rm -rf $S",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), "ask")
+
+    def test_assignments_that_may_not_run_in_this_shell_need_a_human(self):
+        # If the assignment does not take effect, `rm -rf $S/*` is `rm -rf /*`.
+        for command in (
+            "test -d x && S=/tmp/w; rm -rf $S/*",
+            "test -d x || S=/tmp/w; rm -rf $S/*",
+            "test -d x && S=/tmp/w || true; rm -rf $S/*",
+            "if test -d x; then\nS=/tmp/w\nfi\nrm -rf $S/*",
+            "f() {\nS=/tmp/w\n}\nrm -rf $S/*",
+            "(S=/tmp/w); rm -rf $S/*",
+            "(cd x; S=/tmp/w; ls); rm -rf $S/*",
+            "S=/tmp/w | cat; rm -rf $S/*",
+            "S=/tmp/w & rm -rf $S/*",
+            "S=/tmp/w && ls & rm -rf $S/*",
+            "cat <<EOF\nS=/tmp/w\nEOF\nrm -rf $S/*",
+            "echo 'x; S=/tmp/w; y'; rm -rf $S/*",
+            "echo \"x; S=/tmp/w; y\"; rm -rf $S/*",
+            "# S=/tmp/w\nrm -rf $S/*",
+            "S=/tmp/w; bash -c 'rm -rf $S/*'",            # not exported to the child shell
+            "S=/tmp/w; ssh host <<'EOF'\nrm -rf $S/*\nEOF",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), "ask")
+
     def test_force_push_and_delete_variants_are_caught(self):
         for command in (
             "git push origin +main",                  # +refspec force-pushes that ref

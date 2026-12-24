@@ -3,6 +3,16 @@
 All notable changes to this plugin. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-24
+
+### Fixed
+- `guard_destructive` asked about deletes inside a temp folder on macOS, where `/tmp` resolves to
+  `/private/tmp` and `$TMPDIR` to `/var/folders/<xx>/<id>/T`. Both now pass as `/tmp/<name>` already did.
+- `guard_destructive` asked about `S=/tmp/x; rm -rf $S` because it did not look at what `S` holds. It now
+  follows a variable the command itself sets to a literal path. It still asks when the assignment might not
+  have run in that shell (after `cd x &&` in an earlier chain, in an `if`, a subshell or a here-document) or
+  when the name is set any other way.
+
 ## [0.4.0] - 2026-11-30
 
 Hook and settings gaps found by comparing the plugin with the aitmpl.com (Claude Code Templates) catalog.

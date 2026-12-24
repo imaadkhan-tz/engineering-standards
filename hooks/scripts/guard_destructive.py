@@ -7,6 +7,9 @@ each segment is checked on its own, so a safe command chained after a dangerous 
 vouch for it. Splitting ignores quotes on purpose: `bash -c "x; rm -rf /"` is split too, and a
 false split costs at most one extra prompt.
 
+A variable the command itself sets to a literal path (`S=/tmp/x; rm -rf $S`) is checked as that path;
+any other variable in a delete still asks.
+
 On Windows, Claude routes shell commands through the PowerShell tool when it is enabled, and
 without Git Bash there is no Bash tool at all, so PowerShell commands get the same checks plus
 the PowerShell forms of a recursive delete, download-and-run and elevation.
@@ -16,7 +19,7 @@ from __future__ import annotations
 
 import re
 import shlex
-from typing import Any, Dict, List, Tuple
+from typing import AbstractSet, Any, Dict, List, Set, Tuple
 
 from _common import hook_mode, load_config, pre_tool_decision, project_root, run_hook
 
@@ -37,7 +40,8 @@ COMMAND_PREFIX = (
 DISPOSABLE = re.compile(
     r"^(?:\./)?(?:node_modules|dist|build|out|obj|\.venv|venv|__pycache__|\.pytest_cache|\.ruff_cache"
     r"|\.mypy_cache|\.tox|\.nox|coverage|htmlcov|\.coverage)/?$"
-    r"|^/tmp/[^/\s*]\S*$|^\$\{?TMPDIR\}?/[^/\s*]\S*$"
+    # On macOS /tmp is a link to /private/tmp, and $TMPDIR is /var/folders/<xx>/<id>/T.
+    r"|^(?:/private)?/(?:tmp|var/folders/[^/\s*]+/[^/\s*]+/T)/[^/\s*]\S*$|^\$\{?TMPDIR\}?/[^/\s*]\S*$"
 )
 DOTNET_BIN = re.compile(r"^(?:\./)?bin/?$")
 DOTNET_OBJ = re.compile(r"^(?:\./)?obj/?$")
@@ -111,6 +115,106 @@ PS_TEMP = re.compile(r"^\$env:(?:TEMP|TMP)/[^/\s*]\S*$", re.IGNORECASE)
 # inside a regenerated directory (`find dist ...`), is not destructive.
 FIND = re.compile(COMMAND_PREFIX + r"(?:\S*/)?find(?=\s)(?P<args>.*)")
 DISPOSABLE_NAMES = frozenset({"*.pyc", "*.pyo", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".DS_Store"})
+
+
+# Just enough shell to follow `S=/tmp/x; rm -rf $S`. Anything not understood here stays a variable,
+# so the delete still asks. `skip` is text where the shell expands nothing, or (a here-document) text
+# that is not a command; `stop` is an unbalanced quote or a backtick, where following ends.
+SHELL_TOKEN = re.compile(
+    r"(?P<comment>(?<!\S)#[^\n]*|\\\n)"
+    r"|(?P<skip>'[^']*'|\\."
+    r"|(?<!<)<<-?[ \t]*(?P<quote>['\"]?)(?P<end>[A-Za-z_]\w*)(?P=quote)[^\n]*(?:\n.*?)??(?:\n(?P=end)(?=\n|\Z)|\Z))"
+    r"|(?P<separator>&&|\|\||\|&|[;\n|()]|(?<![<>])&(?!>))"
+    r"|(?P<stop>['`]|\"(?!(?:[^\"\\]|\\.)*\"))"
+    r"|(?P<text>\"(?:[^\"\\]|\\.)*\"|[^\\'\"`#<;&|()\n]+|.)",
+    re.DOTALL,
+)
+VARIABLE = re.compile(r"(?<!\\)\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
+# No spaces, globs or `$`: such a value is one word wherever the shell expands it.
+LITERAL = r"[\w./@%+-]+"
+ASSIGNMENT = re.compile(rf"([A-Za-z_]\w*)=[\"']?({LITERAL})[\"']?(?=\s|$)")
+ONLY_ASSIGNMENTS = re.compile(
+    rf"^\s*(?:export\s+)?(?:[A-Za-z_]\w*=(?:\"{LITERAL}\"|'{LITERAL}'|{LITERAL})(?:\s+|$))+$"
+)
+BLOCK_START = re.compile(r"^\s*(?:(?:!|time)\s+)*(?:if|for|while|until|case|select|function|\{)(?=\s|$)")
+
+
+def follow_assignments(command: str, ignored: AbstractSet[str]) -> Tuple[str, List[str]]:
+    """Expand variables that hold a literal; also return the name set by each assignment followed.
+
+    Only an assignment certain to have run in this shell counts: outside parentheses, pipelines and
+    background jobs, and before any if, loop or function. After `&&` it holds for the rest of that
+    chain only. If `S` were unset, `rm -rf $S/*` would be `rm -rf /*`.
+    """
+    values: Dict[str, str] = {}
+    chain_only: Set[str] = set()  # assigned after `&&`, so unset if the chain stopped early
+    this_list: Set[str] = set()  # assigned since the last `;` or newline, so lost if `&` follows
+    followed: List[str] = []
+    out: List[str] = []
+    statement, before, depth, straight_line = "", ";", 0, True
+
+    def value_of(match: "re.Match[str]") -> str:
+        return values.get(match.group(1) or match.group(2), match.group())
+
+    def forget(names: Set[str]) -> None:
+        for name in names:
+            values.pop(name, None)
+        names.clear()
+
+    for token in SHELL_TOKEN.finditer(command):
+        kind, text = token.lastgroup, token.group()
+        if kind == "stop":
+            out.append(command[token.start():])
+            break
+        if kind == "text":
+            text = VARIABLE.sub(value_of, text)
+        out.append(text)
+        if kind == "comment":
+            statement += " "
+            continue
+        if kind != "separator":
+            statement += text
+            continue
+        if text == "\n" and not statement.strip() and before in ("&&", "||", "|", "|&"):
+            continue  # the command goes on after a trailing `&&`
+        straight_line = straight_line and not BLOCK_START.match(statement)
+        runs_here = straight_line and depth == 0 and before in (";", "\n", "&&") and text not in ("|", "|&", "&", "(")
+        if runs_here and ONLY_ASSIGNMENTS.match(statement):
+            for name, value in ASSIGNMENT.findall(statement):
+                if name in ignored:
+                    continue
+                values[name] = value
+                followed.append(name)
+                this_list.add(name)
+                if before == "&&":
+                    chain_only.add(name)
+        if text in (";", "\n", "||"):
+            forget(chain_only)
+        if text == "&":
+            forget(this_list)
+        elif text in (";", "\n"):
+            this_list.clear()
+        depth += {"(": 1, ")": -1}.get(text, 0)
+        statement, before = "", text
+    return "".join(out), followed
+
+
+def expand_literals(command: str) -> str:
+    """Replace each variable the command sets to a literal path with that path.
+
+    A name that also appears without `$` anywhere but in a followed assignment (`read S`, `for S in`,
+    `S+=x`, a conditional `S=`) may hold something else, so it is left alone.
+    """
+    ignored: Set[str] = set()
+    while True:
+        text, followed = follow_assignments(command + "\n", ignored)
+        uncertain = {
+            name for name in followed
+            if len(re.findall(rf"(?<![\w$-])(?<!\$\{{){name}(?!\w)", command)) != followed.count(name)
+        }
+        if not uncertain:
+            return text
+        ignored |= uncertain
 
 
 def segments(command: str, splitter: "re.Pattern[str]" = SEGMENT_SPLIT) -> List[str]:
@@ -244,6 +348,7 @@ def matches(command: str) -> List[str]:
     for pattern, reason in SQL_RULES:
         if any(pattern.search(statement) for statement in statements):
             reasons.append(reason)
+    parts = segments(expand_literals(command))
     # A `find` segment is judged as a whole, so `find . -name __pycache__ -exec rm -rf {} +` counts
     # as cleaning regenerated files rather than as a bare recursive rm.
     if any(not FIND.search(part) and is_dangerous_rm(part) for part in parts):
