@@ -10,8 +10,7 @@ already has a name, a primary source and a known remedy in the engineering canon
 Fowler, Nygard, the Google SRE books, the AWS Builders' Library, OWASP and Kleppmann. This plugin
 turns that canon into instructions the agent follows, and into checks that catch it when it doesn't.
 
-Python is covered in depth and .NET second. There is no frontend material. The intended readers are
-staff and principal engineers, so every rule says why it exists, what enforces it, when it does not
+Python is covered in depth and .NET second. There is no frontend material. Every rule says why it exists, what enforces it, when it does not
 apply, and where it comes from.
 
 ## Install
