@@ -17,7 +17,7 @@ apply, and where it comes from.
 ## Install
 
 ```bash
-claude plugin marketplace add /path/to/engineering-standards
+claude plugin marketplace add imaadkhan-tz/engineering-standards
 claude plugin install standards@engineering-standards
 ```
 

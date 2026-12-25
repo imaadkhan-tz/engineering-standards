@@ -77,7 +77,7 @@ approves them in each checkout.
 ## Installing both
 
 ```bash
-claude plugin marketplace add /path/to/engineering-standards
+claude plugin marketplace add imaadkhan-tz/engineering-standards
 claude plugin install standards@engineering-standards
 claude plugin marketplace add /path/to/acme-engineering-standards
 claude plugin install acme-standards@acme-engineering-standards
